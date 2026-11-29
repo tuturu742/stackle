@@ -54,10 +54,13 @@ function ready(): AudioContext | null {
 }
 
 // A sine tone that glides from one pitch to another with a soft envelope.
-function tone(from: number, to: number, duration: number, volume: number, delay = 0, out?: AudioNode): void {
+function tone(from: number, to: number, duration: number, volume: number, delay = 0): void {
   const ac = ready();
   if (!ac || !master) return;
-  const t = ac.currentTime + delay;
+  toneAt(ac, master, ac.currentTime + delay, from, to, duration, volume);
+}
+
+function toneAt(ac: BaseAudioContext, out: AudioNode, t: number, from: number, to: number, duration: number, volume: number): void {
   const osc = ac.createOscillator();
   const gain = ac.createGain();
   osc.type = 'sine';
@@ -66,15 +69,18 @@ function tone(from: number, to: number, duration: number, volume: number, delay 
   gain.gain.setValueAtTime(0.0001, t);
   gain.gain.exponentialRampToValueAtTime(volume, t + 0.008);
   gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
-  osc.connect(gain).connect(out ?? master);
+  osc.connect(gain).connect(out);
   osc.start(t);
   osc.stop(t + duration + 0.02);
 }
 
-function noise(duration: number, frequency: number, volume: number, delay = 0, out?: AudioNode): void {
+function noise(duration: number, frequency: number, volume: number, delay = 0): void {
   const ac = ready();
   if (!ac || !master) return;
-  const t = ac.currentTime + delay;
+  noiseAt(ac, master, ac.currentTime + delay, duration, frequency, volume);
+}
+
+function noiseAt(ac: BaseAudioContext, out: AudioNode, t: number, duration: number, frequency: number, volume: number): void {
   const buffer = ac.createBuffer(1, Math.ceil(ac.sampleRate * duration), ac.sampleRate);
   const data = buffer.getChannelData(0);
   for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
@@ -87,7 +93,7 @@ function noise(duration: number, frequency: number, volume: number, delay = 0, o
   const gain = ac.createGain();
   gain.gain.setValueAtTime(volume, t);
   gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
-  src.connect(filter).connect(gain).connect(out ?? master);
+  src.connect(filter).connect(gain).connect(out);
   src.start(t);
 }
 
@@ -785,77 +791,119 @@ const SONGS: Song[] = [
   },
 ];
 
-let songTimer = 0;
-let songStep = 0;
-let songNext = 0;
-/** The playing song's own volume: notes already scheduled go quiet with it when the song stops. */
-let songBus: GainNode | null = null;
-/** How far ahead notes are scheduled. Generous, so a busy moment on the iPad (timers running late)
- * never lets the song run dry. */
-const SONG_AHEAD = 0.8;
+/**
+ * Songs are not played note by note: each is rendered once, offline, into a sound clip that then
+ * loops as a single sound. Live scheduling needed a timer to keep up, and on a busy iPad a late
+ * timer bunched notes up and the many short-lived tones crackled; one looping clip cannot.
+ */
+const songClips = new Map<number, Promise<AudioBuffer>>();
+/** The song that should be playing (0: none), and what is playing it. */
+let wantedSong = 0;
+let songSource: AudioBufferSourceNode | null = null;
+let songGain: GainNode | null = null;
+let songStarting = false;
+/** Checks now and then that the wanted song is playing, since a level can open before iOS allows
+ * sound, or iOS can pause it. */
+let songWatch = 0;
 
-/** Fade out the song bus, and with it every note it still has scheduled. */
-function stopSongBus(): void {
-  const bus = songBus;
-  songBus = null;
-  if (!bus || !ctx) return;
+function gcd(a: number, b: number): number {
+  return b === 0 ? a : gcd(b, a % b);
+}
+
+/** Render a song's whole loop. Bells ring past the loop's end; that tail is folded back onto its
+ * start, so the loop joins seamlessly. */
+function renderSong(song: Song, sampleRate: number): Promise<AudioBuffer> {
+  const steps = (song.melody.length * song.bass.length) / gcd(song.melody.length, song.bass.length);
+  const loop = steps * song.step;
+  const tail = song.step * 3.5;
+  const length = Math.ceil(loop * sampleRate);
+  const off = new OfflineAudioContext(1, Math.ceil((loop + tail) * sampleRate), sampleRate);
+  const out = off.destination;
+  for (let i = 0; i < steps; i++) {
+    const t = i * song.step + 0.005;
+    const m = song.melody[i % song.melody.length];
+    const b = song.bass[i % song.bass.length];
+    if (m !== null) {
+      const f = song.root * Math.pow(2, m / 12);
+      if (song.bells) {
+        // A bell: the note, an octave up ringing out, and a faint shimmer above that dies fast.
+        toneAt(off, out, t, f, f, song.step * 2.4, 0.08);
+        toneAt(off, out, t, f * 2, f * 2, song.step * 1.8, 0.035);
+        toneAt(off, out, t, f * 3.01, f * 3.01, song.step * 0.6, 0.015);
+      } else toneAt(off, out, t, f, f, song.step * 1.6, 0.1);
+    }
+    if (song.sleigh && i % 2 === 0) noiseAt(off, out, t, 0.05, 7000, i % 4 === 0 ? 0.03 : 0.018);
+    if (b !== null) {
+      const f = song.root * Math.pow(2, b / 12);
+      toneAt(off, out, t, f, f * 0.98, song.step * 3, 0.12);
+    }
+  }
+  return off.startRendering().then((full) => {
+    const clip = new AudioBuffer({ length, sampleRate, numberOfChannels: 1 });
+    const src = full.getChannelData(0);
+    const dst = clip.getChannelData(0);
+    dst.set(src.subarray(0, length));
+    for (let i = length; i < src.length; i++) dst[i - length] += src[i];
+    return clip;
+  });
+}
+
+function clipFor(n: number, sampleRate: number): Promise<AudioBuffer> {
+  let clip = songClips.get(n);
+  if (!clip) {
+    // Keep only a few clips (a level's three songs): each is some seconds of sound.
+    for (const old of songClips.keys()) if (songClips.size >= 3 && old !== wantedSong) songClips.delete(old);
+    clip = renderSong(SONGS[n - 1], sampleRate);
+    songClips.set(n, clip);
+    clip.catch(() => songClips.delete(n));
+  }
+  return clip;
+}
+
+function stopSongSource(): void {
+  const source = songSource;
+  const gain = songGain;
+  songSource = null;
+  songGain = null;
+  if (!source || !gain || !ctx) return;
   const t = ctx.currentTime;
-  bus.gain.setValueAtTime(bus.gain.value, t);
-  bus.gain.linearRampToValueAtTime(0, t + 0.06);
-  setTimeout(() => bus.disconnect(), 200);
+  gain.gain.setValueAtTime(gain.gain.value, t);
+  gain.gain.linearRampToValueAtTime(0, t + 0.08);
+  source.stop(t + 0.1);
+}
+
+/** Start the wanted song's clip if it should be playing and is not. */
+function ensureSong(): void {
+  const ac = ready();
+  if (!ac || !master || !wantedSong || songSource || songStarting) return;
+  const n = wantedSong;
+  songStarting = true;
+  clipFor(n, ac.sampleRate)
+    .then((clip) => {
+      songStarting = false;
+      if (wantedSong !== n) return ensureSong();
+      if (songSource || !ready() || !master) return;
+      const source = ac.createBufferSource();
+      source.buffer = clip;
+      source.loop = true;
+      const gain = ac.createGain();
+      source.connect(gain).connect(master);
+      source.start(ac.currentTime + 0.03);
+      songSource = source;
+      songGain = gain;
+    })
+    .catch(() => {
+      songStarting = false;
+    });
 }
 
 /** Play a song on a loop (1-3 the boombox's, 4-6 the winter radio's carols, 7-9 the spring music
  * box's, 10-12 the autumn gramophone's), or 0 for quiet. */
 export function playSong(n: number): void {
-  clearInterval(songTimer);
-  songTimer = 0;
-  stopSongBus();
-  const song = SONGS[n - 1];
-  if (!song) return;
-  songStep = 0;
-  // Starts on the first beat once audio is running: a level can open before iOS allows sound.
-  songNext = -Infinity;
-  // Notes are scheduled ahead, so the beat stays even.
-  songTimer = window.setInterval(() => {
-    const ac = ready();
-    if (!ac || !master) return;
-    const now = ac.currentTime;
-    if (!songBus) {
-      songBus = ac.createGain();
-      songBus.connect(master);
-    }
-    if (songNext === -Infinity || songNext < now - 2) {
-      // At the start, or after a pause (the app was away): pick the beat up from now.
-      songNext = now + 0.05;
-    } else if (songNext < now) {
-      // Running late: skip the notes whose time has passed rather than play them all at once.
-      const missed = Math.ceil((now - songNext) / song.step);
-      songStep += missed;
-      songNext += missed * song.step;
-    }
-    while (songNext < now + SONG_AHEAD) {
-      const delay = songNext - now;
-      const m = song.melody[songStep % song.melody.length];
-      const b = song.bass[songStep % song.bass.length];
-      if (m !== null) {
-        const f = song.root * Math.pow(2, m / 12);
-        if (song.bells) {
-          // A bell: the note, an octave up ringing out, and a faint shimmer above that dies fast.
-          tone(f, f, song.step * 2.4, 0.08, delay, songBus);
-          tone(f * 2, f * 2, song.step * 1.8, 0.035, delay, songBus);
-          tone(f * 3.01, f * 3.01, song.step * 0.6, 0.015, delay, songBus);
-        } else tone(f, f, song.step * 1.6, 0.1, delay, songBus);
-      }
-      if (song.sleigh && songStep % 2 === 0) noise(0.05, 7000, songStep % 4 === 0 ? 0.03 : 0.018, delay, songBus);
-      if (b !== null) {
-        const f = song.root * Math.pow(2, b / 12);
-        tone(f, f * 0.98, song.step * 3, 0.12, delay, songBus);
-      }
-      songStep++;
-      songNext += song.step;
-    }
-  }, 50);
+  wantedSong = SONGS[n - 1] ? n : 0;
+  stopSongSource();
+  if (!songWatch) songWatch = window.setInterval(ensureSong, 250);
+  ensureSong();
 }
 
 // --- Winter --------------------------------------------------------------

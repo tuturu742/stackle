@@ -73,7 +73,9 @@ from it out of committed files: the repo is public.
   grill: the cow and sheep sit on the blanket under a string of paper lanterns. The open basket has the next treat (cake, corndog,
   sandwich, cookie in turn) sitting on top to take; the next one then rises out from inside; fruit or a vegetable on the grill bakes into a pie. An instrument put on an animal makes
   it play a tune (bigger animals lower). The boombox starts out playing song 1 (it starts with the level, once sound is allowed);
-  each tap goes to song 2, 3, then off, then 1 again (`audio.playSong`; the loops are stand-ins for
+  each tap goes to song 2, 3, then off, then 1 again (`audio.playSong`: each song is rendered once
+  offline into a clip that loops as one sound, never scheduled note by note, which garbled on the
+  iPad; the loops are stand-ins for
   real songs). Every level has one, each with three tunes of its own (`Boombox` style): the
   spring music box plays Mary Had a Little Lamb, Twinkle Twinkle and Row Your Boat on bells, the
   autumn gramophone by the campfire Frère Jacques, London Bridge and Ode to Joy.
