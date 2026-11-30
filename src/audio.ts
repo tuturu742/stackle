@@ -2,7 +2,9 @@
 // iOS only starts audio from inside a touch, and only some touch events count
 // (a touch ending does, a touch starting often does not), so unlock() runs on
 // every touch start and end until audio is running. iOS can also pause audio
-// later (sleep, switching apps); the next touch starts it again.
+// later (sleep, switching apps). Whenever the app is hidden, audio is shut down altogether (`sleep`)
+// and a fresh context is made on the next touch: an iOS context resumed after the app was away (or
+// closed and relaunched) can come back broken, crackling or garbled.
 
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
@@ -13,15 +15,16 @@ const MASTER_VOLUME = 0.5;
 
 export function unlock(): void {
   if (!ctx) {
-    ctx = new AudioContext();
+    const ac = new AudioContext();
+    ctx = ac;
     const limiter = ctx.createDynamicsCompressor();
     limiter.threshold.value = -12;
     limiter.ratio.value = 12;
     master = ctx.createGain();
     master.gain.value = muted ? 0 : MASTER_VOLUME;
     master.connect(limiter).connect(ctx.destination);
-    ctx.addEventListener('statechange', () => {
-      if (ctx?.state !== 'running') pausedCallback?.();
+    ac.addEventListener('statechange', () => {
+      if (ac === ctx && ac.state !== 'running') pausedCallback?.();
     });
   }
   if (ctx.state === 'running') return;
@@ -33,6 +36,21 @@ export function unlock(): void {
   blip.buffer = ctx.createBuffer(1, 1, 22050);
   blip.connect(ctx.destination);
   blip.start(0);
+}
+
+/** The app is hidden: stop every sound and close the audio context. The song that was playing
+ * starts again in a fresh context once a touch allows sound. */
+export function sleep(): void {
+  const ac = ctx;
+  if (!ac) return;
+  ctx = null;
+  master = null;
+  motorGain = null;
+  songSource = null;
+  songGain = null;
+  songStarting = false;
+  raining = false;
+  ac.close().catch(() => {});
 }
 
 export function isRunning(): boolean {

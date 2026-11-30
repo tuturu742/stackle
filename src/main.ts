@@ -250,8 +250,10 @@ audio.onPaused(() => {
   if (document.visibilityState === 'visible') start.hidden = false;
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && !audio.isRunning()) start.hidden = false;
+  if (document.visibilityState === 'hidden') audio.sleep();
+  else if (!audio.isRunning()) start.hidden = false;
 });
+window.addEventListener('pagehide', () => audio.sleep());
 
 // Also try to start audio on every touch start and end; iOS accepts only some of them.
 for (const type of ['pointerdown', 'pointerup', 'touchend', 'click']) {

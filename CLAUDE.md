@@ -256,7 +256,9 @@ from it out of committed files: the repo is public.
   decor, picnic, house, coop, mud; the top; winter: stall, offer, columns, cannon, sledhill, rink, town, throne, market;
   spring: nest, lilypads, hive, butterflies, rainbow; autumn: station, mushrooms; falling)
 - `src/theme.ts`: each level's colours and backdrop
-- `src/audio.ts`, `src/fx.ts`: synthesised sounds and splash particles
+- `src/audio.ts`, `src/fx.ts`: synthesised sounds and splash particles. Audio is shut down
+  whenever the app is hidden (`audio.sleep`) and a fresh context made on the next touch: an iOS
+  context resumed after the app was away comes back broken.
 - `src/save.ts`: the level being played is saved to localStorage (`Game.snapshot`/`Game.restore`)
   every 2 s and when the app is left, so a reload mid-play (iPadOS does that) reopens straight into
   it as it was. Leaving it for the hub forgets the save. The hub remembers its card. The farm's
