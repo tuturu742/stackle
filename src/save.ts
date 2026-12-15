@@ -1,3 +1,4 @@
+import type { HuntProgress } from './objects/egghunt';
 import type { ItemKind } from './objects/item';
 import type { VegKind } from './objects/veg';
 
@@ -6,6 +7,7 @@ import type { VegKind } from './objects/veg';
 
 export interface SavedStack {
   items: ItemKind[];
+  state?: { lit: boolean; muddy: number; meals: number }[];
   x: number;
   /** Ground line it stands on. */
   floor: number;
@@ -44,6 +46,21 @@ export interface Saved {
   doors?: boolean[];
   /** Which Easter eggs are still hidden in each hunt. */
   eggs?: boolean[][];
+  hunts?: HuntProgress[];
+  corn?: number[][];
+  hay?: number[][];
+  /** Refill progress in the same order as Game.supplies. */
+  supplies?: { turn: number; up: number }[];
+  switches?: {
+    tents: boolean[];
+    fires: boolean[];
+    houses: { smoking: boolean; lamps: boolean[]; lights: boolean[] }[];
+    lanterns: boolean[][];
+    strings: boolean[][];
+    lamps: boolean[];
+    pines: boolean[];
+    stalls: boolean[];
+  };
 }
 
 /**

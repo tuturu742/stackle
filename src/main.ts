@@ -149,8 +149,10 @@ canvas.addEventListener('pointermove', (e) => {
 });
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
   canvas.addEventListener(type, (e) => {
-    if (level) level.game.pointerUp(e.pointerId);
-    else hub.pointerUp(e.pointerId);
+    if (level) {
+      if (type === 'pointerup') level.game.pointerUp(e.pointerId, e.clientX, e.clientY);
+      else level.game.pointerUp(e.pointerId);
+    } else hub.pointerUp(e.pointerId);
     // iPadOS can cancel a long touch near the top edge while the finger is still
     // there, so only lifting the finger (or moving it away) stops the corner hold.
     if (type === 'pointerup') cornerUp(e);
@@ -220,15 +222,20 @@ document.getElementById('close')!.addEventListener('click', () => (panel.hidden 
 
 // Starting the farm again needs the button held down, so it never happens by accident.
 let resetTimer = 0;
-resetButton.addEventListener('pointerdown', () => {
+let resetPointer: number | null = null;
+resetButton.addEventListener('pointerdown', (e) => {
+  if (resetPointer !== null) return;
+  resetPointer = e.pointerId;
   resetButton.classList.add('holding');
   resetTimer = window.setTimeout(() => {
     save.clear();
     location.reload();
   }, RESET_HOLD_MS);
 });
-for (const type of ['pointerup', 'pointerleave', 'pointercancel']) {
-  resetButton.addEventListener(type, () => {
+for (const type of ['pointerup', 'pointerleave', 'pointercancel'] as const) {
+  resetButton.addEventListener(type, (e) => {
+    if (resetPointer !== e.pointerId) return;
+    resetPointer = null;
     resetButton.classList.remove('holding');
     clearTimeout(resetTimer);
   });

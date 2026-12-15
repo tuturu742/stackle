@@ -28,7 +28,7 @@ export class Picnic {
   readonly depth = GROUND_Y + 0.5;
   /** The lanterns hang behind everything. */
   readonly backDepth = GROUND_Y - 1;
-  private readonly lanterns: StringLantern[];
+  readonly lanterns: StringLantern[];
   private time = 0;
 
   constructor(
@@ -162,7 +162,7 @@ export class Basket {
   readonly depth = GROUND_Y + 22;
   private next = 0;
   /** The treat on top: 0 still inside, 1 sitting up there ready to take. */
-  private up = 1;
+  up = 1;
 
   constructor(readonly x: number) {}
 

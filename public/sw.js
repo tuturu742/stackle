@@ -8,7 +8,7 @@ const NETWORK_WAIT_MS = 3000;
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
-  event.waitUntil(refresh());
+  event.waitUntil(update(true));
 });
 
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
@@ -25,19 +25,26 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
-/** The page itself: the network if it answers soon, else the copy. */
-async function launch(event) {
-  const network = fetch(event.request, { cache: 'no-store' });
-  event.waitUntil(network.then((page) => (page.ok ? refresh(page.clone()) : null)).catch(() => {}));
-  const copy = await caches.match('./', { ignoreVary: true });
-  if (!copy) return network;
-  const slow = new Promise((resolve) => setTimeout(() => resolve(copy), NETWORK_WAIT_MS));
-  return Promise.race([network.then((page) => (page.ok ? page : copy)).catch(() => copy), slow]);
+// Share one refresh across concurrent launches. A slow update can finish for next time.
+let pending;
+function update(install = false) {
+  pending ??= refresh(install).finally(() => {
+    pending = undefined;
+  });
+  return pending;
 }
 
-/** Copy the page and every file it uses; forget files no longer used. */
-async function refresh(page) {
-  page ??= await fetch('./', { cache: 'no-store' });
+async function launch(event) {
+  const ready = update();
+  event.waitUntil(ready.catch(() => {}));
+  const cache = await caches.open(CACHE);
+  const copy = await cache.match('./', { ignoreVary: true });
+  if (!copy) return ready.then((page) => page.clone(), () => fetch(event.request));
+  const slow = new Promise((resolve) => setTimeout(() => resolve(copy), NETWORK_WAIT_MS));
+  return Promise.race([ready.then((page) => page.clone(), () => copy), slow]);
+}
+
+async function assets(page) {
   const html = await page.clone().text();
   const scope = self.registration.scope;
   const used = new Set(SHELL.map((path) => new URL(path, scope).href));
@@ -45,11 +52,32 @@ async function refresh(page) {
     const url = new URL(path, scope);
     if (url.origin === location.origin) used.add(url.href);
   }
+  return used;
+}
+
+// Vite gives changed bundles new URLs. Publish the HTML last so a failed
+// download leaves the previous page and all its dependencies usable.
+async function refresh(install) {
+  const scope = self.registration.scope;
+  const page = await fetch(scope, { cache: 'no-store' });
+  if (!page.ok) throw new Error('Page unavailable');
+  const used = await assets(page);
+  if (![...used].some((url) => url.endsWith('.js'))) throw new Error('Missing app script');
   const cache = await caches.open(CACHE);
+  const previous = await cache.match(scope, { ignoreVary: true });
   const have = new Set((await cache.keys()).map((r) => r.url));
-  await Promise.all(
-    [...used].filter((url) => !have.has(url) && url !== scope).map((url) => cache.add(new Request(url, { cache: 'no-store' }))),
-  );
-  await cache.put(scope, page);
-  await Promise.all([...have].filter((url) => !used.has(url)).map((url) => cache.delete(url)));
+  await Promise.all([...used].map(async (url) => {
+    // A worker upgrade also refreshes the manifest and icons at their stable URLs.
+    if (url === scope || (!install && have.has(url))) return;
+    const asset = await fetch(url, { cache: 'no-store' });
+    if (!asset.ok || (url.endsWith('.js') && !/javascript|ecmascript/i.test(asset.headers.get('content-type')))) {
+      throw new Error('App asset unavailable');
+    }
+    await cache.put(url, asset);
+  }));
+  await cache.put(scope, page.clone());
+  // A launch that timed out may still be loading the previous script.
+  const keep = previous ? await assets(previous) : new Set();
+  await Promise.all([...have].filter((url) => !used.has(url) && !keep.has(url)).map((url) => cache.delete(url)));
+  return page;
 }

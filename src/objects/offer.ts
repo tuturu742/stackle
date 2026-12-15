@@ -19,7 +19,7 @@ const RISE_SECONDS = 0.45;
 export class Offer {
   private next = 0;
   /** 0 still hidden, 1 sitting there ready to take. */
-  private up = 1;
+  up = 1;
 
   constructor(readonly kinds: ItemKind[]) {}
 

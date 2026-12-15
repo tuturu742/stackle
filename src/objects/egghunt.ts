@@ -27,6 +27,11 @@ const REFILL_SECONDS = 8;
 /** How far the egg's bottom sits below the ground line at its spot: it is nestled in. */
 const SINK = 2;
 
+export interface HuntProgress {
+  next: number;
+  spots: { kind: PaintedEggKind; empty: number }[];
+}
+
 export class EggHunt {
   readonly spots: EggSpot[];
   /** Which design goes into the next refilled spot. */
@@ -78,7 +83,7 @@ export class EggHunt {
     let hid = false;
     for (const spot of this.spots) {
       if (spot.present) continue;
-      spot.empty += dt;
+      spot.empty = Math.min(REFILL_SECONDS, spot.empty + dt);
       if (spot.empty < REFILL_SECONDS || !canHide || !offScreen(spot.x)) continue;
       spot.kind = PAINTED_EGGS[this.next];
       this.next = (this.next + 1) % PAINTED_EGGS.length;
@@ -94,9 +99,21 @@ export class EggHunt {
     return this.spots.map((s) => s.present);
   }
 
-  restore(present: boolean[]): void {
+  progress(): HuntProgress {
+    return { next: this.next, spots: this.spots.map(({ kind, empty }) => ({ kind, empty })) };
+  }
+
+  restore(present: boolean[], progress?: HuntProgress): void {
+    if (progress) this.next = progress.next;
     present.forEach((p, i) => {
-      if (this.spots[i]) this.spots[i].present = p;
+      const spot = this.spots[i];
+      if (!spot) return;
+      spot.present = p;
+      const saved = progress?.spots[i];
+      if (saved) {
+        spot.kind = saved.kind;
+        spot.empty = saved.empty;
+      }
     });
   }
 
