@@ -87,6 +87,7 @@ function sameSpot(a: Anchor, b: Anchor): boolean {
 }
 
 interface Hold {
+  moved: boolean;
   stack: Stack;
   /** Where the finger is on screen, so the world can scroll under a resting finger. */
   cssX: number;
@@ -117,6 +118,7 @@ interface VehicleHold {
 
 /** A finger on something riding the swing, or on a candle: a tap pushes the swing or switches the candle, a drag picks it up. */
 interface RiderTouch {
+  item: Item;
   stack: Stack;
   index: number;
   point: { x: number; y: number };
@@ -792,6 +794,20 @@ export class Game {
 
   // --- Saving ------------------------------------------------------------
 
+  private get supplies() {
+    return [
+      ...this.baskets, ...this.stalls,
+      ...this.vehicles.flatMap((v) => v.offer ? [v.offer] : []),
+      ...this.boxes.map((b) => b.offer),
+      ...this.hives.map((h) => h.offer),
+      ...this.woodpiles.map((w) => w.offer),
+    ];
+  }
+
+  private get fires(): Campfire[] {
+    return this.stations.filter((s) => s instanceof Campfire);
+  }
+
   /** The scene as it would be once everything settles: carried and falling things are put down. */
   snapshot(): Saved {
     const stacks: SavedStack[] = [];
@@ -802,6 +818,9 @@ export class Game {
       if (stack.drowningIn) items = items.slice(Math.max(0, items.findIndex((i) => !i.disposable)));
       if (stack.drowningIn && items.every((i) => i.disposable)) continue;
       const saved: SavedStack = { items: items.map((i) => i.kind), x: stack.x, floor: stack.floor };
+      if (items.some((item) => !item.lit || item.muddy || item.meals)) {
+        saved.state = items.map(({ lit, muddy, meals }) => ({ lit, muddy, meals }));
+      }
       const a = stack.anchor;
       if (water) saved.puddle = this.sinks.indexOf(water);
       else if (a && 'slot' in a) saved.tree = [this.trees.indexOf(a.tree), a.tree.slots.indexOf(a.slot)];
@@ -832,6 +851,20 @@ export class Game {
       windows: this.houses.map((h) => [...h.isOpen]),
       doors: this.houses.map((h) => h.doorOpen),
       eggs: this.eggHunts.map((h) => h.snapshot()),
+      hunts: this.eggHunts.map((h) => h.progress()),
+      corn: this.cornfields.map((f) => f.cobs.map((c) => c.growth)),
+      hay: this.barns.map((b) => b.hay.map((h) => h.growth)),
+      supplies: this.supplies.map(({ turn, up }) => ({ turn, up })),
+      switches: {
+        tents: this.tents.map((t) => t.open),
+        fires: this.fires.map((f) => f.lit),
+        houses: this.houses.map((h) => ({ smoking: h.smoking, lamps: [...h.lamps], lights: [...h.lights] })),
+        lanterns: this.picnics.map((p) => p.lanterns.map((l) => l.lit)),
+        strings: this.lightStrings.map((s) => [...s.on]),
+        lamps: this.lamps.map((l) => l.on),
+        pines: this.pines.map((p) => p.lightsOn),
+        stalls: this.stalls.map((s) => s.lights),
+      },
     };
   }
 
@@ -862,7 +895,32 @@ export class Game {
         const offer = this.vehicles[i]?.offer;
         if (offer) offer.turn = turn;
       });
-      saved.eggs?.forEach((present, i) => this.eggHunts[i]?.restore(present));
+      saved.eggs?.forEach((present, i) => this.eggHunts[i]?.restore(present, saved.hunts?.[i]));
+      this.cornfields.forEach((f, i) => f.cobs.forEach((c, j) => c.growth = saved.corn?.[i]?.[j] ?? 1));
+      this.barns.forEach((b, i) => b.hay.forEach((h, j) => h.growth = saved.hay?.[i]?.[j] ?? 1));
+      this.supplies.forEach((supply, i) => {
+        const state = saved.supplies?.[i];
+        if (state) {
+          supply.turn = state.turn;
+          supply.up = state.up;
+        }
+      });
+      const switches = saved.switches;
+      if (switches) {
+        this.tents.forEach((t, i) => t.open = switches.tents[i]);
+        this.fires.forEach((f, i) => f.lit = switches.fires[i]);
+        this.houses.forEach((h, i) => {
+          const state = switches.houses[i];
+          h.smoking = state.smoking;
+          h.lamps.forEach((_, j) => h.lamps[j] = state.lamps[j]);
+          h.lights.forEach((_, j) => h.lights[j] = state.lights[j]);
+        });
+        this.picnics.forEach((p, i) => p.lanterns.forEach((l, j) => l.lit = switches.lanterns[i][j]));
+        this.lightStrings.forEach((s, i) => s.on.forEach((_, j) => s.on[j] = switches.strings[i][j]));
+        this.lamps.forEach((l, i) => l.on = switches.lamps[i]);
+        this.pines.forEach((p, i) => p.lightsOn = switches.pines[i]);
+        this.stalls.forEach((s, i) => s.lights = switches.stalls[i]);
+      }
       saved.songs?.forEach((song, i) => {
         const b = this.boomboxes[i];
         if (b) b.song = song;
@@ -885,6 +943,14 @@ export class Game {
     for (const s of saved.stacks) {
       if (!s.items.length) continue;
       const stack = this.standOnGround(s.items, s.x, s.floor);
+      stack.items.forEach((item, i) => {
+        const state = s.state?.[i];
+        if (state) {
+          item.lit = state.lit;
+          item.muddy = state.muddy;
+          item.meals = state.meals;
+        }
+      });
       const sink = s.puddle !== undefined ? this.sinks[s.puddle] : undefined;
       const perch = sameLayout && s.perch ? this.perches[s.perch[0]] : undefined;
       const tree = sameLayout && s.tree ? this.trees[s.tree[0]] : undefined;
@@ -1053,7 +1119,7 @@ export class Game {
       const { stack, index } = best as { stack: Stack; index: number };
       const a = stack.anchor;
       const onSwing = a && 'perch' in a && a.perch instanceof Swing;
-      if (onSwing || isLight(stack.items[index].kind)) this.riderTouches.set(id, { stack, index, point: p, startX: cssX, startY: cssY });
+      if (onSwing || isLight(stack.items[index].kind)) this.riderTouches.set(id, { item: stack.items[index], stack, index, point: p, startX: cssX, startY: cssY });
       else this.grab(id, index === 0 ? stack : this.split(stack, index), p);
     } else if (door) {
       const side = door.side!;
@@ -1063,7 +1129,7 @@ export class Game {
       this.turnHolds.set(id, { windmill: sails, cssX, cssY, startX: cssX, startY: cssY, moved: 0 });
     } else if (cannon) {
       // Pressed: a snowball grows in its mouth, unless enough are out already.
-      if (this.countKinds(isSnowball) >= SNOWBALL_CAP) audio.boop();
+      if (this.snowballsInUse() >= SNOWBALL_CAP) audio.boop();
       else {
         cannon.press();
         audio.cannonCharge(true);
@@ -1303,9 +1369,15 @@ export class Game {
     audio.clunk();
   }
 
+  // Another finger may have taken this item while we waited to distinguish tap from drag.
+  private validTouch({ stack, index, item }: RiderTouch): boolean {
+    return this.stacks.includes(stack) && stack.items[index] === item && !(index === 0 && stack.state === 'held');
+  }
+
   pointerMove(id: number, cssX: number, cssY: number): void {
     const hold = this.holds.get(id);
     if (hold) {
+      hold.moved ||= hold.cssX !== cssX || hold.cssY !== cssY;
       hold.cssX = cssX;
       hold.cssY = cssY;
     }
@@ -1318,9 +1390,10 @@ export class Game {
     if (rider && Math.hypot(cssX - rider.startX, cssY - rider.startY) >= TAP_SLOP) {
       this.riderTouches.delete(id);
       const { stack, index } = rider;
-      if (this.stacks.includes(stack) && index < stack.items.length) {
+      if (this.validTouch(rider)) {
         this.grab(id, index === 0 ? stack : this.split(stack, index), rider.point);
         const grabbed = this.holds.get(id)!;
+        grabbed.moved = true;
         grabbed.cssX = cssX;
         grabbed.cssY = cssY;
       }
@@ -1375,7 +1448,10 @@ export class Game {
     audio.playSong(this.boomboxes.find((b) => b.song > 0)?.song ?? 0);
   }
 
-  pointerUp(id: number): void {
+  pointerUp(id: number, cssX?: number, cssY?: number): void {
+    if (cssX !== undefined && cssY !== undefined && (this.holds.has(id) || this.riderTouches.has(id))) {
+      this.pointerMove(id, cssX, cssY);
+    }
     const cloudHold = this.cloudHolds.get(id);
     if (cloudHold) {
       this.cloudHolds.delete(id);
@@ -1383,8 +1459,8 @@ export class Game {
       audio.setRain(this.clouds.some((c) => c.raining));
     }
     const rider = this.riderTouches.get(id);
-    if (rider) {
-      this.riderTouches.delete(id);
+    this.riderTouches.delete(id);
+    if (rider && this.validTouch(rider)) {
       const a = rider.stack.anchor;
       const item = rider.stack.items[rider.index];
       if (item && isLight(item.kind)) {
@@ -1447,6 +1523,8 @@ export class Game {
     const hold = this.holds.get(id);
     if (!hold) return;
     this.holds.delete(id);
+    // A final move and release can arrive between two simulation steps.
+    if (hold.moved) this.followFinger(hold, 0);
     this.release(hold.stack);
   }
 
@@ -1522,7 +1600,10 @@ export class Game {
     const animal = stack.items.find((i) => i.animal)?.animal;
     if (animal) audio.animal(animal);
     const css = { x: this.wrap(p.x - this.camX) * this.scale, y: (p.y - this.camY) * this.scale };
-    this.holds.set(id, { stack, cssX: css.x, cssY: css.y, dx: this.delta(stack.x, p.x), dy: stack.bottom - p.y });
+    for (const [other, touch] of this.riderTouches) {
+      if (touch.item === stack.items[0]) this.riderTouches.delete(other);
+    }
+    this.holds.set(id, { moved: false, stack, cssX: css.x, cssY: css.y, dx: this.delta(stack.x, p.x), dy: stack.bottom - p.y });
   }
 
   /** Grabbing above the bottom splits the tower: that item and all above come away. */
@@ -1607,6 +1688,7 @@ export class Game {
   /** Into the water or the bin: what comes back goes under one by one, an animal or toy floats or sits. */
   private intoSink(stack: Stack, sink: Sink): void {
     if (!stack.items[0].disposable) return this.float(stack, sink);
+    stack.nextSinkAt = 0;
     stack.drowningIn = sink;
     stack.fixedFloor = sink.drownY;
     if (sink instanceof Bin) stack.x = sink.floatX(stack.x, 0);
@@ -1836,7 +1918,7 @@ export class Game {
   private stallCanGive(stall: Stall, hats: number): boolean {
     if (stall.look === 'hats') return hats < HAT_CAP;
     const kinds = new Set<ItemKind>(stall.kinds);
-    const cap = stall.look === 'icechest' ? this.iceCap : stall.look === 'ornaments' ? ORNAMENT_CAP : STALL_CAP;
+    const cap = stall.look === 'icechest' ? this.iceCap : STALL_CAP;
     return this.countKinds((k) => kinds.has(k)) < cap;
   }
 
@@ -1887,6 +1969,20 @@ export class Game {
 
   // --- Simulation --------------------------------------------------------
 
+  private followFinger(hold: Hold, camMoved: number): void {
+    const dt = STEP;
+    hold.moved = false;
+    const { stack } = hold;
+    const finger = this.toWorld(hold.cssX, hold.cssY);
+    const x = this.wrap(finger.x + hold.dx);
+    const bottom = finger.y + hold.dy;
+    // Smoothed finger speed, kept for a flick on release. Scrolling is not a flick.
+    stack.vx = stack.vx * 0.5 + ((this.delta(x, stack.x) - camMoved) / dt) * 0.5;
+    stack.vy = stack.vy * 0.5 + ((bottom - stack.bottom) / dt) * 0.5;
+    stack.x = x;
+    stack.bottom = bottom;
+  }
+
   step(): void {
     const dt = STEP;
     this.time += dt;
@@ -1907,7 +2003,7 @@ export class Game {
       const x = this.wrap(finger.x + drive.dx);
       const moved = this.delta(x, vehicle.x);
       vehicle.moveTo(x, moved);
-      if (vehicle.kind === 'plough' && this.countKinds(isSnowball) < SNOWBALL_CAP) this.plough(vehicle, moved);
+      if (vehicle.kind === 'plough' && (vehicle.snowball || this.snowballsInUse() < SNOWBALL_CAP)) this.plough(vehicle, moved);
       // The sleigh's bells ring as it goes.
       if (vehicle.kind === 'sleigh' && this.travel(vehicle, moved, JINGLE_EVERY)) audio.jingleStep();
     }
@@ -1929,17 +2025,7 @@ export class Game {
       turn.windmill.follow(turn.windmill.x + this.delta(finger.x, turn.windmill.x), finger.y, dt);
     }
 
-    for (const hold of this.holds.values()) {
-      const { stack } = hold;
-      const finger = this.toWorld(hold.cssX, hold.cssY);
-      const x = this.wrap(finger.x + hold.dx);
-      const bottom = finger.y + hold.dy;
-      // Smoothed finger speed, kept for a flick on release. Scrolling is not a flick.
-      stack.vx = stack.vx * 0.5 + ((this.delta(x, stack.x) - camMoved) / dt) * 0.5;
-      stack.vy = stack.vy * 0.5 + ((bottom - stack.bottom) / dt) * 0.5;
-      stack.x = x;
-      stack.bottom = bottom;
-    }
+    for (const hold of this.holds.values()) this.followFinger(hold, camMoved);
 
     for (const stack of [...this.stacks]) {
       switch (stack.state) {
@@ -2138,8 +2224,14 @@ export class Game {
     const honey = this.countKinds((k) => k === 'honey');
     for (const hive of this.hives) if (hive.update(dt, honey < HONEY_CAP)) audio.basket();
     // A found Easter egg is hidden again, somewhere out of sight, while not too many are out.
-    const painted = this.countKinds((k) => (PAINTED_EGGS as readonly ItemKind[]).includes(k));
-    for (const hunt of this.eggHunts) hunt.update(dt, painted < PAINTED_EGG_CAP, (x) => !this.onScreen(x, 200));
+    if (this.eggHunts.length) {
+      // Reserve a place for every egg already waiting, so it remains pickable.
+      let painted = this.countKinds((k) => (PAINTED_EGGS as readonly ItemKind[]).includes(k));
+      for (const hunt of this.eggHunts) painted += hunt.spots.filter((s) => s.present).length;
+      for (const hunt of this.eggHunts) {
+        if (hunt.update(dt, painted < PAINTED_EGG_CAP, (x) => !this.onScreen(x, 200))) painted++;
+      }
+    }
     const firewood = this.countKinds((k) => k === 'firewood' || k === 'kindling');
     for (const pile of this.woodpiles) if (pile.offer.update(dt, firewood < FIREWOOD_CAP)) audio.basket();
     const marshmallows = this.countKinds((k) => k === 'marshmallow' || k === 'toasted');
@@ -2439,6 +2531,10 @@ export class Game {
     }
   }
 
+  private snowballsInUse(): number {
+    return this.countKinds(isSnowball) + this.cannonHolds.size + this.vehicles.filter((v) => v.snowball).length;
+  }
+
   /** Driving the plough rolls a snowball in front of its blade, crunching as it grows. */
   private plough(vehicle: Vehicle, moved: number): void {
     const before = vehicle.snowball;
@@ -2461,11 +2557,32 @@ export class Game {
       return;
     }
     const hats = this.countOut().hats;
-    for (const stall of this.stalls) if (stall.update(dt, this.stallCanGive(stall, hats))) audio.basket();
-    const gifts = this.countKinds(isGift);
-    for (const v of this.vehicles) if (v.offer?.update(dt, gifts < GIFT_CAP)) audio.basket();
-    const ornaments = this.countKinds((k) => (ORNAMENTS as ItemKind[]).includes(k));
-    for (const box of this.boxes) if (box.offer.update(dt, ornaments < ORNAMENT_CAP)) audio.basket();
+    // Two vehicles share one gift supply, and the stall and house share decorations.
+    // Count each new arrival immediately, including simultaneous refills.
+    let gifts = this.countKinds(isGift);
+    for (const v of this.vehicles) if (v.offer?.ready) gifts++;
+    for (const v of this.vehicles) {
+      if (v.offer?.update(dt, gifts < GIFT_CAP)) {
+        gifts++;
+        audio.basket();
+      }
+    }
+    let ornaments = this.countKinds((k) => (ORNAMENTS as ItemKind[]).includes(k));
+    for (const stall of this.stalls) if (stall.look === 'ornaments' && stall.offered()) ornaments++;
+    for (const box of this.boxes) if (box.look === 'decorations' && box.offer.ready) ornaments++;
+    for (const stall of this.stalls) {
+      const decor = stall.look === 'ornaments';
+      if (stall.update(dt, decor ? ornaments < ORNAMENT_CAP : this.stallCanGive(stall, hats))) {
+        if (decor) ornaments++;
+        audio.basket();
+      }
+    }
+    for (const box of this.boxes) {
+      if (box.look === 'decorations' && box.offer.update(dt, ornaments < ORNAMENT_CAP)) {
+        ornaments++;
+        audio.basket();
+      }
+    }
     // Each ice column takes the colour of a candle standing on it, and loses it when the candle goes.
     for (const c of this.columns) {
       for (let i = 0; i < c.seatCount; i++) {
@@ -2506,8 +2623,16 @@ export class Game {
       hole: sink instanceof Bin ? { x: sink.x, rx: Bin.openingRx, ry: Bin.openingRy } : undefined,
     });
     if (sink instanceof Puddle) {
-      this.splash(stack.x, sink.surfaceY, 1, sink.light);
-      sink.ripple(stack.x, 1);
+      // A bigger first splash, counting only what will actually sink.
+      let size = 1;
+      if (stack.nextSinkAt === 0) {
+        for (const item of stack.items) {
+          if (!item.disposable || size >= 2) break;
+          size += 0.25;
+        }
+      }
+      this.splash(stack.x, sink.surfaceY, size, sink.light);
+      sink.ripple(stack.x, size);
       audio.plock(1);
     } else if (sink instanceof Bin) {
       sink.swallow();

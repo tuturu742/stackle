@@ -92,7 +92,7 @@ export class Item {
   lit = true;
   covered = false;
   /** Meals eaten: every third one ends in a little dance. */
-  private meals = 0;
+  meals = 0;
   /** Seconds of dancing left. */
   dance = 0;
   private awake = 0;

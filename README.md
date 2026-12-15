@@ -24,14 +24,22 @@ npm run dev      # also served on your LAN, so you can open it on the iPad
 npm run build    # typecheck and build to dist/
 ```
 
+Run the browser regression tests locally with Node 22 or later. They start temporary
+servers on loopback and use a separate Chromium profile.
+
+```sh
+npx playwright install chromium  # once after npm install
+npm test
+```
+
 Pushing to `main` deploys to GitHub Pages.
 
 ## Install on the iPad
 
 Open the address in Safari, tap Share, then Add to Home Screen. After the first launch
 it works offline. A season is kept as it was while it is being played, even if the iPad reloads
-the app; going back to the row of seasons starts it fresh next time. Each launch while online picks up
-the newest version.
+the app; going back to the row of seasons starts it fresh next time. An online launch checks for an update. If the download fails or takes
+too long, the game opens the cached version. A slow update can finish for the next launch.
 
 ## Parent controls
 

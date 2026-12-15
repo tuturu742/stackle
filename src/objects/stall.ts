@@ -69,7 +69,7 @@ export class Stall {
   private readonly shape: Shape;
   private next = 0;
   /** The thing on offer: 0 still hidden, 1 standing ready to take. */
-  private up = 1;
+  up = 1;
   /** Little string lights, glowing at night. */
   private readonly bulbs: Bulb[];
   /** Whether the string lights are on. */
