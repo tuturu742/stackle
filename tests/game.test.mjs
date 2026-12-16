@@ -299,6 +299,47 @@ test('Summer automatically blends a pear and the finished cup can feed the hen',
   assert.deepEqual(result, [true, 'pearShake', true, false, true]);
 });
 
+test('Summer snaps food onto the rim and blends egg, cake and cookie in order', async (t) => {
+  const page = await open(t);
+  const result = await page.evaluate(async () => {
+    const { settings } = await import('/src/settings.ts');
+    settings.reduceMotion = true;
+    enterLevel('summer');
+    const m = game.blenders[0];
+    const stack = game.standOnGround(['egg', 'cake', 'cookie'], m.x, m.seatTop() + 120);
+    stack.state = 'held';
+    game.release(stack);
+    const onRim = stack.bottom === m.depth - 300;
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.translate(60 - m.x, -m.seatTop() - 55);
+    function glass() {
+      m.draw(ctx, false);
+      return ctx.getImageData(25, 10, 70, 80).data;
+    }
+    function colors() {
+      const pixels = glass();
+      const colors = new Set();
+      for (let i = 0; i < pixels.length; i += 4) {
+        colors.add((pixels[i] << 16) | (pixels[i + 1] << 8) | pixels[i + 2]);
+      }
+      return colors;
+    }
+    game.step();
+    const egg = colors();
+    const before = glass();
+    for (let i = 0; i < 40; i++) game.step();
+    const still = glass().every((value, i) => value === before[i]);
+    for (let i = 0; i < 60; i++) game.step();
+    const cake = colors();
+    for (let i = 0; i < 180; i++) game.step();
+    const cups = game.stacks.find((s) => s.x === m.x + m.outlet);
+    return [onRim, still, egg.has(0xffca35) && egg.has(0xffffff),
+      [0xf3c8d4, 0xfff4ef, 0xe8645f].every((c) => cake.has(c)),
+      cups.items.map((i) => i.kind), cups.items.every((i) => i.food && !m.accepts(0, i))];
+  });
+  assert.deepEqual(result, [true, true, true, true, ['creamShake', 'orchardShake', 'biscuitShake'], true]);
+});
+
 for (const id of ['summer', 'autumn']) {
   test(id + ' processes fruit in order, resumes after reload and stops at an animal', async (t) => {
     const page = await open(t);
@@ -398,7 +439,7 @@ test('the cart processes fruit while rolling and leaves finished drinks on the g
     const start = m.x;
     game.setCamera(start - 400);
     const x = () => (m.x - game.camX) * game.scale;
-    const button = (m.seatTop() + 47 - game.camY) * game.scale;
+    const button = (m.depth - 95 - game.camY) * game.scale;
     const stack = game.standOnGround(['apple', 'pear'], start, m.seatTop());
     stack.state = 'held';
     game.release(stack);
@@ -438,7 +479,7 @@ test('the cart handle scrolls past the farm seam and stops on release', async (t
     const m = game.blenders[0];
     game.setCamera(game.width - 900);
     m.moveTo(game.width - 500, 0);
-    const y = (m.seatTop() - 80 - game.camY) * game.scale;
+    const y = (m.seatTop() + 78 - game.camY) * game.scale;
     game.pointerDown(1, 490 * game.scale, y);
     game.pointerMove(1, 1020, y);
     for (let i = 0; i < 100; i++) game.step();

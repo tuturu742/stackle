@@ -5,7 +5,7 @@ import type { Perch } from './perch';
 
 const SECONDS = 1.5;
 
-/** The stack itself is the queue. Only the bottom fruit is ever in progress. */
+/** The stack itself is the queue. Only the bottom ingredient is ever in progress. */
 export abstract class DrinkMachine implements Perch {
   abstract readonly depth: number;
   abstract readonly outlet: number;
@@ -14,7 +14,7 @@ export abstract class DrinkMachine implements Perch {
   abstract drink(kind: ItemKind): ItemKind | null;
   readonly seatCount = 1;
   working = 0;
-  private current?: Item;
+  protected current?: Item;
   private quiet?: () => void;
 
   constructor(public x: number) {}

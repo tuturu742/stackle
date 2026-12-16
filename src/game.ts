@@ -1055,7 +1055,7 @@ export class Game {
     let bestDist = Infinity;
     for (const stack of this.stacks) {
       if (this.hidden(stack) || behind(this.depthOf(stack))) continue;
-      // The fruit's grab margin leaves the cart base free to drag.
+      // Keep the glass draggable even within the bottom ingredient’s grab margin.
       const a = stack.anchor;
       if (machine && a && 'perch' in a && a.perch === machine && p.y >= machine.seatTop()) continue;
       stack.shown().forEach((shown, index) => {
@@ -1662,7 +1662,7 @@ export class Game {
   private release(stack: Stack): void {
     const speed = Math.hypot(stack.vx, stack.vy);
     if (speed < PLACE_SPEED) {
-      // More fruit may be dropped directly into a busy machine or onto its stack.
+      // More food may be dropped directly into a busy machine or onto its stack.
       for (const machine of this.drinkMachines) {
         if (!machine.accepts(0, stack.items[0])) continue;
         if (!machine.catches(0, machine.x + this.delta(stack.x, machine.x), stack.bottom)) continue;
