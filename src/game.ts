@@ -39,7 +39,8 @@ import type { Sink } from './objects/sink';
 import { Stable } from './objects/stable';
 import { OfferSeat } from './objects/offerseat';
 import { Stack, type Anchor } from './objects/stack';
-import { SmoothieMachine, isSmoothieFruit } from './objects/smoothie';
+import { DrinkMachine } from './objects/drink';
+import { SmoothieMachine, isSmoothie } from './objects/smoothie';
 import { Swing } from './objects/swing';
 import { Tree, type Slot } from './objects/tree';
 import { isFlower, type VegKind } from './objects/veg';
@@ -112,8 +113,6 @@ type Wheeled = Vehicle | SmoothieMachine;
 
 interface VehicleHold {
   vehicle: Wheeled;
-  startY: number;
-  button: boolean;
   cssX: number;
   startX: number;
   dx: number;
@@ -288,11 +287,10 @@ function isLight(kind: ItemKind): boolean {
   return isCandle(kind) || kind === 'jackolantern';
 }
 
-/** What each station makes of the thing on it: a pumpkin carved, fruit pressed, a log split, a
+/** What each station makes of the thing on it: a pumpkin carved, a log split, a
  * marshmallow toasted (over a lit fire); wood on the fire burns away (`'burn'`). */
-function worksInto(station: CarvingTable | CiderPress | Campfire | ChoppingBlock, kind: ItemKind): ItemKind | 'burn' | null {
+function worksInto(station: CarvingTable | Campfire | ChoppingBlock, kind: ItemKind): ItemKind | 'burn' | null {
   if (station instanceof CarvingTable) return kind === 'pumpkin' ? 'jackolantern' : null;
-  if (station instanceof CiderPress) return kind === 'apple' || kind === 'pear' ? 'juice' : null;
   if (station instanceof ChoppingBlock) return kind === 'firewood' ? 'kindling' : null;
   if (kind === 'firewood' || kind === 'kindling') return 'burn';
   return kind === 'marshmallow' && station.lit ? 'toasted' : null;
@@ -351,6 +349,7 @@ export class Game {
   private baskets: Basket[] = [];
   private grills: Grill[] = [];
   private blenders: SmoothieMachine[] = [];
+  private readonly drinkMachines: DrinkMachine[];
   private boomboxes: Boombox[] = [];
   private benches: Bench[] = [];
   private scarecrows: Scarecrow[] = [];
@@ -653,6 +652,7 @@ export class Game {
           break;
       }
     }
+    this.drinkMachines = [...this.blenders, ...this.stations.filter((s) => s instanceof CiderPress)];
     this.iceCap = ICE_CAP + this.countKinds(isIce);
     for (const def of scene.objects) {
       if (def.type !== 'lilypads') continue;
@@ -837,8 +837,10 @@ export class Game {
       if (water) saved.puddle = this.sinks.indexOf(water);
       else if (a && 'slot' in a) saved.tree = [this.trees.indexOf(a.tree), a.tree.slots.indexOf(a.slot)];
       else if (a && 'plot' in a) saved.bed = [this.beds.indexOf(a.bed), a.bed.plots.indexOf(a.plot)];
-      else if (a) saved.perch = [this.perches.indexOf(a.perch), a.seat];
-      else if (stack.state === 'held') saved.floor = stack.bottom >= GROUND_BAND ? stack.bottom : FALL_FLOOR;
+      else if (a) {
+        saved.perch = [this.perches.indexOf(a.perch), a.seat];
+        if (a.perch instanceof DrinkMachine && a.perch.working) saved.processing = a.perch.working;
+      } else if (stack.state === 'held') saved.floor = stack.bottom >= GROUND_BAND ? stack.bottom : FALL_FLOOR;
       else if (stack.state === 'falling') saved.floor = this.landingFloor(stack);
       const onIce = this.rinks.some((r) => r.holds(r.x + this.delta(stack.x, r.x), saved.floor));
       if (!onIce) saved.floor = Math.min(FRONT_FLOOR, Math.max(GROUND_Y, saved.floor));
@@ -981,6 +983,7 @@ export class Game {
       } else if (perch && s.perch![1] < perch.seatCount) {
         stack.state = 'anchored';
         stack.anchor = { perch, seat: s.perch![1] };
+        if (perch instanceof DrinkMachine && s.processing) perch.resume(stack.items[0], s.processing);
       } else if (s.puddle !== undefined || s.tree || s.bed || s.perch) {
         // Its place is gone in the new layout: it stands on the ground instead.
         stack.bottom = stack.floor = FALL_FLOOR;
@@ -1052,7 +1055,7 @@ export class Game {
     let bestDist = Infinity;
     for (const stack of this.stacks) {
       if (this.hidden(stack) || behind(this.depthOf(stack))) continue;
-      // The fruit's generous grab area must leave the entire button tappable.
+      // The fruit's grab margin leaves the cart base free to drag.
       const a = stack.anchor;
       if (machine && a && 'perch' in a && a.perch === machine && p.y >= machine.seatTop()) continue;
       stack.shown().forEach((shown, index) => {
@@ -1142,10 +1145,7 @@ export class Game {
       if (driven.has(machine)) return;
       this.camVx = 0;
       const dx = this.delta(machine.x, p.x);
-      this.vehicleHolds.set(id, {
-        vehicle: machine, cssX, startX: cssX, startY: cssY, dx, moved: 0,
-        button: machine.buttonAt(machine.x - dx, p.y),
-      });
+      this.vehicleHolds.set(id, { vehicle: machine, cssX, startX: cssX, dx, moved: 0 });
     } else if (door) {
       const side = door.side!;
       this.doorHolds.set(id, { barn: door.barn, side, startSlide: door.barn.slide[side], startWorldX: p.x, cssX, startX: cssX, moved: 0 });
@@ -1161,7 +1161,7 @@ export class Game {
         this.cannonHolds.set(id, { cannon, cssX, cssY, startX: cssX, startY: cssY, moved: 0 });
       }
     } else if (vehicle) {
-      this.vehicleHolds.set(id, { vehicle, cssX, startX: cssX, startY: cssY, button: false, dx: this.delta(vehicle.x, p.x), moved: 0 });
+      this.vehicleHolds.set(id, { vehicle, cssX, startX: cssX, dx: this.delta(vehicle.x, p.x), moved: 0 });
     } else if (cloud) {
       // Holding the cloud makes it rain.
       cloud.raining = true;
@@ -1189,16 +1189,8 @@ export class Game {
     );
   }
 
-  private inJug(machine: SmoothieMachine): Stack | undefined {
+  private inJug(machine: DrinkMachine): Stack | undefined {
     return this.stacks.find((s) => s.anchor && 'perch' in s.anchor && s.anchor.perch === machine);
-  }
-
-  private blend(machine: SmoothieMachine): void {
-    const stack = this.inJug(machine);
-    const drink = machine.blend(stack?.items ?? []);
-    if (!drink || !stack) return audio.plop(0.1);
-    stack.items.splice(0, drink.count, new Item(drink.kind));
-    audio.smoothie();
   }
 
   /** A tap on a structure or scenery: each does its own small thing. */
@@ -1455,7 +1447,6 @@ export class Game {
     const drive = this.vehicleHolds.get(id);
     if (drive) {
       drive.moved = Math.max(drive.moved, Math.abs(cssX - drive.startX));
-      if (Math.abs(cssY - drive.startY) >= TAP_SLOP) drive.button = false;
       drive.cssX = cssX;
     }
     const pan = this.pans.get(id);
@@ -1476,6 +1467,7 @@ export class Game {
       for (const id of map.keys()) ids.add(id);
     }
     for (const id of ids) this.pointerUp(id);
+    for (const machine of this.drinkMachines) machine.stop();
     audio.setRain(false);
     audio.setMotor(false);
     audio.playSong(0);
@@ -1532,7 +1524,7 @@ export class Game {
           this.driveVehicle(drive);
           const contents = this.inJug(vehicle);
           if (contents) contents.x = vehicle.x;
-        } else if (drive.button) this.blend(vehicle);
+        }
         return;
       }
       if (drive.moved < TAP_SLOP) {
@@ -1635,6 +1627,8 @@ export class Game {
   }
 
   private grab(id: number, stack: Stack, p: { x: number; y: number }): void {
+    const anchor = stack.anchor;
+    if (anchor && 'perch' in anchor && anchor.perch instanceof DrinkMachine) anchor.perch.stop();
     stack.state = 'held';
     stack.anchor = null;
     stack.drowningIn = null;
@@ -1668,15 +1662,13 @@ export class Game {
   private release(stack: Stack): void {
     const speed = Math.hypot(stack.vx, stack.vy);
     if (speed < PLACE_SPEED) {
-      // A parked cart can overlap a tree, animal or another vehicle. The jug
-      // takes the fruit when the drop is on the part in front.
-      if (isSmoothieFruit(stack.items[0].kind)) {
-        const jug = this.blenders.find((m) => m.catches(0, m.x + this.delta(stack.x, m.x), stack.bottom));
-        if (jug) {
-          const contents = this.inJug(jug);
-          if (!contents) return this.rest(stack, { perch: jug, seat: 0 });
-          if (contents.items.every((item) => isSmoothieFruit(item.kind))) return this.glue(contents, stack);
-        }
+      // More fruit may be dropped directly into a busy machine or onto its stack.
+      for (const machine of this.drinkMachines) {
+        if (!machine.accepts(0, stack.items[0])) continue;
+        if (!machine.catches(0, machine.x + this.delta(stack.x, machine.x), stack.bottom)) continue;
+        const contents = this.inJug(machine);
+        if (!contents) return this.rest(stack, { perch: machine, seat: 0 });
+        if (contents.items.every((item) => machine.accepts(0, item))) return this.glue(contents, stack);
       }
       const eater = this.mouthFor(stack);
       if (eater && eater.dist <= stack.items[0].radius + EAT_DIST) return this.feed(eater.item, stack);
@@ -2136,7 +2128,6 @@ export class Game {
       ...this.bins,
       ...this.swings,
       ...this.dispensers,
-      ...this.blenders,
       ...this.sunfields,
       ...this.decor,
       ...this.picnics,
@@ -2355,9 +2346,31 @@ export class Game {
     this.rainbow.update(dt);
   }
 
-  /** The carving table, the cider press and the campfire each make the thing on them into another. */
+  /** Leave a free-standing stack of drinks at the outlet. Moving the cart leaves them behind. */
+  private processDrink(machine: DrinkMachine, dt: number): void {
+    const input = this.inJug(machine);
+    if (!input && !machine.working) return;
+    const visible = this.onScreen(machine.x, 100);
+    const kind = machine.advance(input?.items[0], dt, visible);
+    if (!input || !kind) return;
+
+    input.items.shift();
+    if (!input.items.length) this.removeStack(input);
+    const x = this.wrap(machine.x + machine.outlet);
+    const output = this.stacks.find((s) =>
+      s.state === 'resting' && !s.floatingIn && !s.drowningIn && s.floor === FALL_FLOOR &&
+      Math.abs(this.delta(s.x, x)) < 36 && s.items.every((i) => i.kind === 'juice' || isSmoothie(i.kind)),
+    );
+    const pile = output ?? this.standOnGround([kind], x, FALL_FLOOR);
+    if (output) pile.items.push(new Item(kind));
+    pile.items[pile.items.length - 1].squash = 0.16;
+    if (visible) audio.plop(0.18);
+  }
+
   private work(dt: number): void {
+    for (const machine of this.drinkMachines) this.processDrink(machine, dt);
     for (const station of this.stations) {
+      if (station instanceof CiderPress) continue;
       const stack = this.stacks.find((s) => s.anchor && 'perch' in s.anchor && s.anchor.perch === station);
       const made = stack && worksInto(station, stack.items[0].kind);
       if (!stack || !made) {
@@ -2366,7 +2379,6 @@ export class Game {
       }
       if (station.working === 0) {
         if (station instanceof CarvingTable) audio.carve();
-        else if (station instanceof CiderPress) audio.press();
         else if (station instanceof Campfire) made === 'burn' ? audio.flare() : audio.sizzle();
       }
       const chops = station instanceof ChoppingBlock ? station.chops : 0;
