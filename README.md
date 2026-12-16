@@ -16,6 +16,15 @@ scores, timers, text or fail states.
 
 Play: https://tuturu742.github.io/stackle/
 
+## Smoothies
+
+In Summer, the smoothie cart starts between the pear tree and the hen house.
+Drag its handle, base or wheels sideways to roll it to another tree. Fruit and
+finished drinks ride along. Drag in apples,
+pears or plums, one at a time or in a stack. The fruit waits until you tap the
+orange button. The same mix always makes the same colour. Pick up the cup to
+stack it or feed an animal.
+
 ## Develop
 
 ```sh
@@ -32,7 +41,7 @@ npx playwright install chromium  # once after npm install
 npm test
 ```
 
-Pushing to `main` deploys to GitHub Pages.
+Pull requests run the typecheck and browser tests. Pushing to `main` deploys to GitHub Pages.
 
 ## Install on the iPad
 
