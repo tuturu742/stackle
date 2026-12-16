@@ -231,8 +231,8 @@ from it out of committed files: the repo is public.
   - A jack-o'-lantern is lit; a tap switches it, and lit it glows at night like a candle.
   - A ring of toadstools (`Mushrooms`) plays a note per toadstool, low to high left to right.
   - New animals: squirrel, hedgehog.
-- Summer's wheeled smoothie cart accepts apples, pears and plums. Autumn's wooden press accepts
-  apples and pears. Both start automatically and process a tower bottom first, 1.5 s per fruit,
+- Summer's smoothie cart holds solid foods on its rim and shows matching bits in the jug. Autumn's wooden press accepts
+  apples and pears. Both start automatically and process a tower bottom first, 1.5 s per ingredient,
   stopping at the first other item. Drinks stack on the ground to the right. The quiet purr is
   heard only in view and the tiny wobble is disabled by Reduce Motion.
 - Back to the hub: in a level, a home button sits in the top-left corner, faint (30% opacity). A tap

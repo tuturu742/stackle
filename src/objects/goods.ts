@@ -96,6 +96,9 @@ const cup = { radius: 31, height: 72, food: true };
 
 export const GOODS: Record<GoodKind, GoodLook> = {
   hay: { radius: 34, height: 36, food: true },
+  greenShake: cup,
+  biscuitShake: cup,
+  creamShake: cup,
   appleShake: cup,
   pearShake: cup,
   plumShake: cup,
@@ -861,6 +864,9 @@ const DRAW: Record<GoodKind, (ctx: CanvasRenderingContext2D) => void> = {
       ctx.rect(12, -18, 4, 36);
     });
   },
+  greenShake: (ctx) => drawSmoothie(ctx, 'greenShake'),
+  biscuitShake: (ctx) => drawSmoothie(ctx, 'biscuitShake'),
+  creamShake: (ctx) => drawSmoothie(ctx, 'creamShake'),
   appleShake: (ctx) => drawSmoothie(ctx, 'appleShake'),
   pearShake: (ctx) => drawSmoothie(ctx, 'pearShake'),
   plumShake: (ctx) => drawSmoothie(ctx, 'plumShake'),
