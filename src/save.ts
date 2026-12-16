@@ -18,6 +18,8 @@ export interface SavedStack {
   puddle?: number;
   /** Sitting on a seat (vehicle, swing, grill, coop, sill), by perch index and seat. */
   perch?: [number, number];
+  /** Seconds already spent on the bottom fruit in a drink machine. */
+  processing?: number;
 }
 
 export interface Saved {

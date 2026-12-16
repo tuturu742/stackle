@@ -1,4 +1,5 @@
 import { GROUND_Y } from '../config';
+import { DrinkMachine } from './drink';
 import { settings } from '../settings';
 import type { Item } from './item';
 import type { Perch } from './perch';
@@ -74,31 +75,19 @@ export class CarvingTable implements Perch {
 }
 
 /** An old wooden fruit press: apples or pears on its tray come out as juice. */
-export class CiderPress implements Perch {
+export class CiderPress extends DrinkMachine {
   readonly depth = GROUND_Y + 22;
-  readonly seatCount = 1;
-  working = 0;
+  readonly outlet = 122;
 
-  constructor(readonly x: number) {}
+  seatTop(): number { return this.depth - 100; }
+  seatReach(): number { return 56; }
 
-  seatX(): number {
-    return this.x;
-  }
-
-  seatTop(): number {
-    return this.depth - 100;
-  }
-
-  seatReach(): number {
-    return 50;
-  }
-
-  accepts(_i: number, bottom: Item): boolean {
-    return bottom.kind === 'apple' || bottom.kind === 'pear';
+  drink(kind: string): 'juice' | null {
+    return kind === 'apple' || kind === 'pear' ? 'juice' : null;
   }
 
   draw(ctx: CanvasRenderingContext2D, time: number): void {
-    const x = this.x;
+    const x = this.x + this.shake;
     const g = this.depth;
     const tray = this.seatTop();
     // The frame: two posts and a crossbeam high above the tray, carrying the screw.
@@ -118,7 +107,7 @@ export class CiderPress implements Perch {
     // The tray on top of the barrel, where the fruit goes.
     box(ctx, x - 50, tray, 100, 10, 4, WOOD);
     // The screw down through the beam, and the wheel on top that turns while pressing.
-    const turn = this.working * 2.2;
+    const turn = settings.reduceMotion ? 0 : this.working * Math.PI * 4 / 3;
     ctx.fillStyle = IRON;
     ctx.fillRect(x - 4, beam - 26, 8, 30);
     const wheelY = beam - 30;
@@ -160,7 +149,7 @@ export class CiderPress implements Perch {
     ctx.ellipse(bx, g - 29, 15, 4, 0, 0, Math.PI * 2);
     ctx.fill();
     // While pressing, juice drips from the spout.
-    if (this.working <= 0) return;
+    if (this.working <= 0 || settings.reduceMotion) return;
     ctx.fillStyle = '#e8b05a';
     for (let i = 0; i < 3; i++) {
       const t = (time * 1.8 + i / 3) % 1;

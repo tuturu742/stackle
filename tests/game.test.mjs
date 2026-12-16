@@ -270,7 +270,7 @@ test('winter reserves the last snowball and decoration across competing sources'
   assert.deepEqual(result, [1, true, true, 12]);
 });
 
-test('Summer lets a pear wait, blend on tap, then feed the hen', async (t) => {
+test('Summer automatically blends a pear and the finished cup can feed the hen', async (t) => {
   const page = await open(t);
   const result = await page.evaluate(() => {
     enterLevel('summer');
@@ -286,59 +286,83 @@ test('Summer lets a pear wait, blend on tap, then feed the hen', async (t) => {
       for (let i = 0; i < 20; i++) game.step();
       game.pointerUp(1);
     }
-    const tap = (offset = 47) => {
-      game.pointerDown(1, x(m.x), y(m.seatTop() + offset));
-      game.pointerUp(1);
-    };
-    tap();
-    const empty = !game.inJug(m);
     drag(slot.x, slot.y, m.x, m.seatTop() - 70);
-    for (let i = 0; i < 600; i++) game.step();
-    const waiting = game.inJug(m).items[0].kind;
-    tap(24); // The top of the button overlaps the fruit's grab margin.
-    const cup = game.inJug(m);
-    const blended = cup.items[0].kind;
-    tap();
+    for (let i = 0; i < 100; i++) game.step();
+    const cup = game.stacks.find((s) => s.items[0].kind === 'pearShake');
+    const outside = !game.inJug(m) && cup.x > m.x + 100 && !cup.anchor;
     const drink = cup.items[0];
     const hen = game.stacks.find((s) => s.anchor?.perch === game.coops[0]);
     const mouth = hen.shown()[0];
-    drag(m.x, cup.shown()[0].y, mouth.x, mouth.y + mouth.item.mouthY);
-    return [empty, waiting, blended, drink.kind, drink.disposable, game.stacks.includes(cup), mouth.item.chew > 0];
+    drag(cup.x, cup.shown()[0].y, mouth.x, mouth.y + mouth.item.mouthY);
+    return [outside, drink.kind, drink.disposable, game.stacks.includes(cup), mouth.item.chew > 0];
   });
-  assert.deepEqual(result, [true, 'pear', 'pearShake', 'pearShake', true, false, true]);
+  assert.deepEqual(result, [true, 'pearShake', true, false, true]);
 });
 
-test('smoothies keep the same colour in either order and preserve the rest of the tower', async (t) => {
-  const page = await open(t);
-  const result = await page.evaluate(() => {
-    enterLevel('summer');
-    const m = game.blenders[0];
-    function put(kinds) {
-      const stack = game.standOnGround(kinds, m.x, m.seatTop() - 80);
+for (const id of ['summer', 'autumn']) {
+  test(id + ' processes fruit in order, resumes after reload and stops at an animal', async (t) => {
+    const page = await open(t);
+    const result = await page.evaluate((id) => {
+      enterLevel(id);
+      const machine = () => game.drinkMachines[0];
+      const contents = () => game.inJug(machine()).items.map((i) => i.kind);
+      const output = () => game.stacks.find((s) => s.x === machine().x + machine().outlet);
+      function put(kinds) {
+        const m = machine();
+        const stack = game.standOnGround(kinds, m.x, m.seatTop() - 40);
+        stack.state = 'held';
+        game.release(stack);
+      }
+      put(['apple']);
+      for (let i = 0; i < 48; i++) game.step();
+      const shaking = Math.abs(machine().shake) > 0.1;
+      put(['pear', 'bunny', 'apple']);
+      const saved = game.snapshot();
+      leaveLevel();
+      enterLevel(id);
+      game.restore(saved);
+      for (let i = 0; i < 50; i++) game.step();
+      const first = output().items.map((i) => i.kind);
+      const waiting = contents();
+      for (let i = 0; i < 240; i++) game.step();
+      return [shaking, first, waiting, output().items.map((i) => i.kind), contents(), machine().shake];
+    }, id);
+    const drinks = id === 'summer' ? ['appleShake', 'pearShake'] : ['juice', 'juice'];
+    assert.deepEqual(result, [true, [drinks[0]], ['pear', 'bunny', 'apple'], drinks, ['bunny', 'apple'], 0]);
+  });
+
+  test(id + ' lets the player take fruit back and pick up a drink while the next processes', async (t) => {
+    const page = await open(t);
+    const result = await page.evaluate(async (id) => {
+      const { settings } = await import('/src/settings.ts');
+      settings.reduceMotion = true;
+      enterLevel(id);
+      const m = game.drinkMachines[0];
+      game.setCamera(m.x - 400);
+      function take(stack, pointer) {
+        const { x, y } = stack.shown()[0];
+        game.pointerDown(pointer, (x - game.camX) * game.scale, (y - game.camY) * game.scale);
+      }
+      const stack = game.standOnGround(['pear', 'apple'], m.x, m.seatTop());
       stack.state = 'held';
       game.release(stack);
-    }
-    const blend = () => game.blend(game.blenders[0]);
-    put(['plum']);
-    put(['apple']);
-    blend();
-    const first = game.inJug(m).items[0].kind;
-    game.removeStack(game.inJug(m));
-    put(['apple', 'plum', 'bunny', 'pear']);
-    const waiting = game.snapshot();
-    leaveLevel();
-    enterLevel('summer');
-    game.restore(waiting);
-    blend();
-    const saved = game.snapshot();
-    leaveLevel();
-    enterLevel('summer');
-    game.restore(saved);
-    const items = game.inJug(game.blenders[0]).items.map((item) => item.kind);
-    return [first, items];
+      for (let i = 0; i < 48; i++) game.step();
+      const still = m.shake === 0;
+      take(stack, 1);
+      const cancelled = !m.working && stack.state === 'held';
+      for (let i = 0; i < 100; i++) game.step();
+      const output = () => game.stacks.filter((s) => s.x === m.x + m.outlet);
+      const noDrink = output().length === 0;
+      game.pointerUp(1);
+      for (let i = 0; i < 100; i++) game.step();
+      const first = output()[0];
+      take(first, 2);
+      for (let i = 0; i < 100; i++) game.step();
+      return [still, cancelled, noDrink, first.state, first.items.length, output().length];
+    }, id);
+    assert.deepEqual(result, [true, true, true, 'held', 1, 2]);
   });
-  assert.deepEqual(result, ['applePlumShake', ['applePlumShake', 'bunny', 'pear']]);
-});
+}
 
 test('the previous farm layout retains its seat indices and growth', async (t) => {
   const page = await open(t);
@@ -366,7 +390,7 @@ test('the left edge of the view counts as visible across the world seam', async 
   assert.deepEqual(visible, [true, false]);
 });
 
-test('rolling the smoothie cart carries fruit and cups without blending on a drag', async (t) => {
+test('the cart processes fruit while rolling and leaves finished drinks on the ground', async (t) => {
   const page = await open(t);
   const result = await page.evaluate(() => {
     enterLevel('summer');
@@ -386,8 +410,9 @@ test('rolling the smoothie cart carries fruit and cups without blending on a dra
     const carried = stack.x === m.x && m.x === start + 120;
     game.pointerUp(1);
     const fruit = stack.items.map((i) => i.kind);
-    game.pointerDown(3, x(), button);
-    game.pointerUp(3);
+    for (let i = 0; i < 100; i++) game.step();
+    const first = game.stacks.find((s) => s.items[0].kind === 'appleShake');
+    const firstX = first.x;
     const wheel = (m.depth - 24 - game.camY) * game.scale;
     const wheelX = x() + 52 * game.scale;
     game.pointerDown(4, wheelX, wheel);
@@ -397,10 +422,13 @@ test('rolling the smoothie cart carries fruit and cups without blending on a dra
     enterLevel('summer');
     game.restore(saved);
     const cart = game.blenders[0];
-    const cup = game.inJug(cart);
-    return [carried, fruit, cart.x - start, cup.x === cart.x, cup.items[0].kind];
+    const queued = game.inJug(cart);
+    for (let i = 0; i < 100; i++) game.step();
+    const apple = game.stacks.find((s) => s.items[0].kind === 'appleShake');
+    const pear = game.stacks.find((s) => s.items[0].kind === 'pearShake');
+    return [carried, fruit, cart.x - start, queued.x === cart.x, apple.x === firstX, pear.x === cart.x + cart.outlet];
   });
-  assert.deepEqual(result, [true, ['apple', 'pear'], -80, true, 'applePearShake']);
+  assert.deepEqual(result, [true, ['apple', 'pear'], -80, true, true, true]);
 });
 
 test('the cart handle scrolls past the farm seam and stops on release', async (t) => {

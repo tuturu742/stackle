@@ -1,11 +1,9 @@
 import { GROUND_Y } from '../config';
 import { settings } from '../settings';
 import { drawFruit } from './fruit';
-import type { Item } from './item';
-import type { Perch } from './perch';
+import { DrinkMachine } from './drink';
 
-// A recipe depends only on the kinds of fruit, never their order or number.
-// Each drink is an ordinary food item, so it travels and saves like a pie.
+// Keep the mixed colours for cups already in saved farms.
 const recipes = {
   appleShake: '#ef867d',
   pearShake: '#c4ce63',
@@ -17,17 +15,8 @@ const recipes = {
 };
 export type SmoothieKind = keyof typeof recipes;
 
-export function isSmoothieFruit(kind: string): kind is 'apple' | 'pear' | 'plum' {
-  return kind === 'apple' || kind === 'pear' || kind === 'plum';
-}
-
-function recipe(fruits: Set<string>): SmoothieKind {
-  if (fruits.has('apple')) {
-    if (fruits.has('pear')) return fruits.has('plum') ? 'orchardShake' : 'applePearShake';
-    return fruits.has('plum') ? 'applePlumShake' : 'appleShake';
-  }
-  if (fruits.has('pear')) return fruits.has('plum') ? 'pearPlumShake' : 'pearShake';
-  return 'plumShake';
+export function isSmoothie(kind: string): kind is SmoothieKind {
+  return kind in recipes;
 }
 
 function box(ctx: CanvasRenderingContext2D, color: string, x: number, y: number, w: number, h: number, r: number): void {
@@ -66,34 +55,26 @@ export function drawSmoothie(ctx: CanvasRenderingContext2D, kind: SmoothieKind):
   ctx.fill();
 }
 
-/** Fruit waits in the open jug until the button is tapped. No automatic cycle. */
-export class SmoothieMachine implements Perch {
+/** The wheeled blender works through fruit as it rolls. */
+export class SmoothieMachine extends DrinkMachine {
+  readonly outlet = 144;
   readonly kind = 'smoothie';
   readonly depth = GROUND_Y + 67;
   readonly wheels = [{ dx: -52, r: 24 }, { dx: 52, r: 24 }];
   private turn = 0;
-  readonly seatCount = 1;
-  private press = 0;
-  private fizz = 0;
-  private color = '';
-
-  constructor(public x: number) {}
-
   moveTo(x: number, moved: number): void {
     this.x = x;
     this.turn += moved / this.wheels[0].r;
   }
 
-  seatX(): number { return this.x; }
   seatTop(): number { return this.depth - 142; }
   seatReach(): number { return 68; }
 
-  accepts(_seat: number, bottom: Item): boolean {
-    return isSmoothieFruit(bottom.kind);
-  }
-
-  catches(_seat: number, x: number, bottom: number): boolean {
-    return Math.abs(x - this.x) <= this.seatReach() && bottom >= this.seatTop() - 166 && bottom <= this.seatTop() + 26;
+  drink(kind: string): SmoothieKind | null {
+    if (kind === 'apple') return 'appleShake';
+    if (kind === 'pear') return 'pearShake';
+    if (kind === 'plum') return 'plumShake';
+    return null;
   }
 
   hits(x: number, y: number): boolean {
@@ -103,35 +84,9 @@ export class SmoothieMachine implements Perch {
     return dy >= -166 && dx >= -74 && dx <= 104;
   }
 
-  buttonAt(x: number, y: number): boolean {
-    return Math.abs(x - this.x) <= 52 && Math.abs(y - this.seatTop() - 47) <= 47;
-  }
-
-  /** Only the consecutive fruit at the bottom goes into the drink. */
-  blend(items: Item[]): { count: number; kind: SmoothieKind } | null {
-    this.press = 1;
-    const fruits = new Set<string>();
-    let count = 0;
-    for (const item of items) {
-      if (!isSmoothieFruit(item.kind)) break;
-      fruits.add(item.kind);
-      count++;
-    }
-    if (!count) return null;
-    const kind = recipe(fruits);
-    this.color = recipes[kind];
-    this.fizz = 1;
-    return { count, kind };
-  }
-
-  update(dt: number): void {
-    this.press = Math.max(0, this.press - dt * 4);
-    this.fizz = Math.max(0, this.fizz - dt * 1.3);
-  }
-
   draw(ctx: CanvasRenderingContext2D, empty: boolean): void {
     ctx.save();
-    ctx.translate(this.x, this.seatTop());
+    ctx.translate(this.x + this.shake, this.seatTop());
     // Handle, glass, spout and a broad open rim.
     ctx.strokeStyle = '#77b9b1';
     ctx.lineWidth = 14;
@@ -168,20 +123,20 @@ export class SmoothieMachine implements Perch {
     }
     box(ctx, '#4ba69b', -78, 3, 156, 92, 26);
     box(ctx, '#387f7e', -64, -4, 128, 14, 7);
-    const y = 47 + (settings.reduceMotion ? 0 : 5 * Math.sin(this.press * Math.PI));
-    dot(ctx, '#367e79', 0, 52, 36);
-    dot(ctx, '#fff2ce', 0, y, 34);
-    dot(ctx, '#ef8568', 0, y, 27);
-    ctx.fillStyle = '#fff7de';
+    // A smiling badge where the manual start button used to be.
+    dot(ctx, '#fff2ce', 0, 48, 32);
+    for (const dx of [-11, 11]) dot(ctx, '#405965', dx, 43, 3.5);
+    ctx.strokeStyle = '#405965';
+    ctx.lineWidth = 3.5;
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(-7, y - 14);
-    ctx.lineTo(14, y);
-    ctx.lineTo(-7, y + 14);
-    ctx.fill();
-    if (this.fizz > 0 && !settings.reduceMotion && !empty) {
-      ctx.globalAlpha = Math.sin(this.fizz * Math.PI) * 0.8;
+    ctx.arc(0, 50, 10, 0.2 * Math.PI, 0.8 * Math.PI);
+    ctx.stroke();
+    if (this.working && !settings.reduceMotion) {
       for (let i = 0; i < 5; i++) {
-        dot(ctx, this.color, (i % 2 ? -1 : 1) * (33 + i * 2), -80 + 60 * this.fizz - i * 11, 4 + i % 3);
+        const rise = (this.working * 0.8 + i / 5) % 1;
+        ctx.globalAlpha = Math.sin(rise * Math.PI) * 0.75;
+        dot(ctx, '#69bdb9', i % 2 ? -38 : 38, -12 - 108 * rise, 3 + i % 3);
       }
     }
     ctx.restore();

@@ -525,10 +525,41 @@ export function sizzle(): void {
   noise(0.5, 3500, 0.05);
 }
 
-/** Two quiet drops when the button is pressed. */
-export function smoothie(): void {
-  tone(300, 410, 0.12, 0.1);
-  tone(400, 540, 0.14, 0.08, 0.12);
+/** A soft, pitched purr with a little upward curl, shared by both fruit machines. */
+export function brrr(seconds: number): (() => void) | undefined {
+  const ac = ready();
+  if (!ac || !master) return;
+  const start = ac.currentTime;
+  const end = start + seconds;
+  const voice = ac.createOscillator();
+  voice.frequency.setValueAtTime(165, start);
+  voice.frequency.linearRampToValueAtTime(215, start + 0.18);
+  voice.frequency.linearRampToValueAtTime(195, end - 0.24);
+  voice.frequency.linearRampToValueAtTime(265, end);
+
+  const pulse = ac.createGain();
+  pulse.gain.value = 0.68;
+  const trill = ac.createOscillator();
+  trill.frequency.value = 15;
+  const depth = ac.createGain();
+  depth.gain.value = 0.32;
+  trill.connect(depth).connect(pulse.gain);
+
+  const volume = ac.createGain();
+  volume.gain.setValueAtTime(0, start);
+  volume.gain.linearRampToValueAtTime(0.13, start + 0.1);
+  volume.gain.setValueAtTime(0.13, end - 0.16);
+  volume.gain.linearRampToValueAtTime(0, end);
+  const gate = ac.createGain();
+  voice.connect(pulse).connect(volume).connect(gate).connect(master);
+  for (const source of [voice, trill]) {
+    source.start(start);
+    source.stop(end);
+  }
+  return () => {
+    if (ac.state === 'closed' || ac.currentTime >= end) return;
+    gate.gain.setTargetAtTime(0, ac.currentTime, 0.01);
+  };
 }
 
 /** Baked into a pie. */
@@ -1137,13 +1168,6 @@ export function leaves(): void {
 export function carve(): void {
   noise(0.22, 1600, 0.06);
   noise(0.18, 1900, 0.05, 0.3);
-}
-
-/** The cider press turns: a wooden creak, then a little pour. */
-export function press(): void {
-  tone(180, 140, 0.3, 0.08);
-  noise(0.25, 900, 0.03);
-  for (let i = 0; i < 4; i++) tone(900 + i * 60, 700 + i * 60, 0.06, 0.05, 0.4 + i * 0.07);
 }
 
 /** A rainbow appears: a soft rising shimmer. */

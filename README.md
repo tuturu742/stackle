@@ -16,14 +16,16 @@ scores, timers, text or fail states.
 
 Play: https://tuturu742.github.io/stackle/
 
-## Smoothies
+## Smoothies and juice
 
-In Summer, the smoothie cart starts between the pear tree and the hen house.
-Drag its handle, base or wheels sideways to roll it to another tree. Fruit and
-finished drinks ride along. Drag in apples,
-pears or plums, one at a time or in a stack. The fruit waits until you tap the
-orange button. The same mix always makes the same colour. Pick up the cup to
-stack it or feed an animal.
+In Summer, roll the smoothie cart from the pear tree to any fruit tree by dragging
+its handle, base or wheels. Drop in apples, pears or plums. In Autumn, place apples
+or pears on the wooden juice press between the two trees.
+
+Both machines start automatically. A stack goes through one fruit at a time,
+bottom first. Each fruit makes a drink that joins the pile on the right. Pick up
+a drink to stack it elsewhere or feed an animal. Moving the cart takes the fruit
+along and leaves the finished drinks where they are.
 
 ## Develop
 
