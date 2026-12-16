@@ -39,6 +39,7 @@ import type { Sink } from './objects/sink';
 import { Stable } from './objects/stable';
 import { OfferSeat } from './objects/offerseat';
 import { Stack, type Anchor } from './objects/stack';
+import { SmoothieMachine, isSmoothieFruit } from './objects/smoothie';
 import { Swing } from './objects/swing';
 import { Tree, type Slot } from './objects/tree';
 import { isFlower, type VegKind } from './objects/veg';
@@ -107,8 +108,12 @@ interface CloudHold {
 }
 
 /** A finger driving a vehicle along the ground. */
+type Wheeled = Vehicle | SmoothieMachine;
+
 interface VehicleHold {
-  vehicle: Vehicle;
+  vehicle: Wheeled;
+  startY: number;
+  button: boolean;
   cssX: number;
   startX: number;
   dx: number;
@@ -345,6 +350,7 @@ export class Game {
   private picnics: Picnic[] = [];
   private baskets: Basket[] = [];
   private grills: Grill[] = [];
+  private blenders: SmoothieMachine[] = [];
   private boomboxes: Boombox[] = [];
   private benches: Bench[] = [];
   private scarecrows: Scarecrow[] = [];
@@ -403,14 +409,15 @@ export class Game {
   private riderTouches = new Map<number, RiderTouch>();
   private cannonHolds = new Map<number, CannonHold>();
   /** Time of the last splash from a wheel in a puddle, per vehicle. */
-  private wheelSplashAt = new Map<Vehicle, number>();
-  private lastVehicleX = new Map<Vehicle, number>();
+  private wheelSplashAt = new Map<Wheeled, number>();
+  private lastVehicleX = new Map<Wheeled, number>();
   /** Glide left over after a swipe, in world units per second. */
   private camVx = 0;
   /** The farm loops round: walking off one end comes back in at the other. */
   private readonly width: number;
   /** What the scene's layout looks like, so a save made from another layout keeps only its stacks. */
   private readonly layout: string;
+  private readonly previousLayout?: string;
   private readonly keepers: Keeper[] = [];
   private vanishing: Vanishing[] = [];
   private splashes = new Splashes();
@@ -440,6 +447,7 @@ export class Game {
     this.theme = THEMES[scene.theme ?? 'summer'];
     this.sky.colors = { top: this.theme.skyTop, bottom: this.theme.skyBottom };
     this.layout = JSON.stringify(scene);
+    this.previousLayout = scene.previousLayout?.();
     for (const def of scene.objects) {
       switch (def.type) {
         case 'tree':
@@ -498,6 +506,9 @@ export class Game {
           break;
         case 'basket':
           this.baskets.push(new Basket(def.x));
+          break;
+        case 'smoothie':
+          this.blenders.push(new SmoothieMachine(def.x));
           break;
         case 'grill':
           this.grills.push(new Grill(def.x));
@@ -785,6 +796,7 @@ export class Game {
       ...this.carousels,
       ...this.tents,
       ...this.offerSeats,
+      ...this.blenders,
     ];
   }
 
@@ -841,7 +853,7 @@ export class Game {
       trees: this.trees.map((t) => t.slots.map((s) => s.growth)),
       beds: this.beds.map((b) => b.plots.map((p) => ({ kind: p.kind, growth: p.growth }))),
       clouds: this.clouds.map((c) => [c.x, c.y]),
-      vehicles: this.vehicles.map((v) => v.x),
+      vehicles: [...this.vehicles, ...this.blenders].map((v) => v.x),
       barns: this.barns.map((b) => [...b.slide]),
       dispensers: this.dispensers.map((d) => d.next),
       baskets: this.baskets.map((b) => b.turn),
@@ -870,9 +882,10 @@ export class Game {
 
   /** Open the farm as it was saved. Animals and toys are never lost, even from a save of another layout. */
   restore(saved: Saved): void {
-    const sameLayout = saved.layout === this.layout;
+    const sameLayout = saved.layout === this.layout || (this.previousLayout !== undefined && saved.layout === this.previousLayout);
     if (sameLayout) {
-      saved.vehicles?.forEach((x, i) => this.vehicles[i]?.moveTo(x, 0));
+      const wheeled = [...this.vehicles, ...this.blenders];
+      saved.vehicles?.forEach((x, i) => wheeled[i]?.moveTo(x, 0));
       saved.barns?.forEach((slide, i) => {
         const barn = this.barns[i];
         if (!barn || !Array.isArray(slide)) return;
@@ -1031,13 +1044,17 @@ export class Game {
   pointerDown(id: number, cssX: number, cssY: number): void {
     const p = this.toWorld(cssX, cssY);
     // A finger on a vehicle never reaches through it to what stands behind.
-    const front = this.vehicles.find((v) => v.hits(p.x, p.y, 0));
+    const machine = this.blenders.find((m) => m.hits(m.x + this.delta(p.x, m.x), p.y));
+    const front = machine ?? this.vehicles.find((v) => v.hits(p.x, p.y, 0));
     const behind = (depth: number) => !!front && depth < front.depth;
 
     let best: { stack: Stack; index: number } | null = null;
     let bestDist = Infinity;
     for (const stack of this.stacks) {
       if (this.hidden(stack) || behind(this.depthOf(stack))) continue;
+      // The fruit's generous grab area must leave the entire button tappable.
+      const a = stack.anchor;
+      if (machine && a && 'perch' in a && a.perch === machine && p.y >= machine.seatTop()) continue;
       stack.shown().forEach((shown, index) => {
         // From a tower another finger is carrying, a second finger can take the top part off.
         if (stack.state === 'held' && index === 0) return;
@@ -1121,6 +1138,14 @@ export class Game {
       const onSwing = a && 'perch' in a && a.perch instanceof Swing;
       if (onSwing || isLight(stack.items[index].kind)) this.riderTouches.set(id, { item: stack.items[index], stack, index, point: p, startX: cssX, startY: cssY });
       else this.grab(id, index === 0 ? stack : this.split(stack, index), p);
+    } else if (machine) {
+      if (driven.has(machine)) return;
+      this.camVx = 0;
+      const dx = this.delta(machine.x, p.x);
+      this.vehicleHolds.set(id, {
+        vehicle: machine, cssX, startX: cssX, startY: cssY, dx, moved: 0,
+        button: machine.buttonAt(machine.x - dx, p.y),
+      });
     } else if (door) {
       const side = door.side!;
       this.doorHolds.set(id, { barn: door.barn, side, startSlide: door.barn.slide[side], startWorldX: p.x, cssX, startX: cssX, moved: 0 });
@@ -1136,7 +1161,7 @@ export class Game {
         this.cannonHolds.set(id, { cannon, cssX, cssY, startX: cssX, startY: cssY, moved: 0 });
       }
     } else if (vehicle) {
-      this.vehicleHolds.set(id, { vehicle, cssX, startX: cssX, dx: this.delta(vehicle.x, p.x), moved: 0 });
+      this.vehicleHolds.set(id, { vehicle, cssX, startX: cssX, startY: cssY, button: false, dx: this.delta(vehicle.x, p.x), moved: 0 });
     } else if (cloud) {
       // Holding the cloud makes it rain.
       cloud.raining = true;
@@ -1162,6 +1187,18 @@ export class Game {
       this.birds.some((b) => b.hits(p.x, p.y, GRAB_SLOP)) ||
       this.picnics.some((pc) => pc.lanternAt(p.x, p.y, 8) !== null)
     );
+  }
+
+  private inJug(machine: SmoothieMachine): Stack | undefined {
+    return this.stacks.find((s) => s.anchor && 'perch' in s.anchor && s.anchor.perch === machine);
+  }
+
+  private blend(machine: SmoothieMachine): void {
+    const stack = this.inJug(machine);
+    const drink = machine.blend(stack?.items ?? []);
+    if (!drink || !stack) return audio.plop(0.1);
+    stack.items.splice(0, drink.count, new Item(drink.kind));
+    audio.smoothie();
   }
 
   /** A tap on a structure or scenery: each does its own small thing. */
@@ -1418,6 +1455,7 @@ export class Game {
     const drive = this.vehicleHolds.get(id);
     if (drive) {
       drive.moved = Math.max(drive.moved, Math.abs(cssX - drive.startX));
+      if (Math.abs(cssY - drive.startY) >= TAP_SLOP) drive.button = false;
       drive.cssX = cssX;
     }
     const pan = this.pans.get(id);
@@ -1449,7 +1487,7 @@ export class Game {
   }
 
   pointerUp(id: number, cssX?: number, cssY?: number): void {
-    if (cssX !== undefined && cssY !== undefined && (this.holds.has(id) || this.riderTouches.has(id))) {
+    if (cssX !== undefined && cssY !== undefined && (this.holds.has(id) || this.riderTouches.has(id) || this.vehicleHolds.get(id)?.vehicle.kind === 'smoothie')) {
       this.pointerMove(id, cssX, cssY);
     }
     const cloudHold = this.cloudHolds.get(id);
@@ -1489,6 +1527,14 @@ export class Game {
     if (drive) {
       this.vehicleHolds.delete(id);
       const { vehicle } = drive;
+      if (vehicle.kind === 'smoothie') {
+        if (drive.moved >= TAP_SLOP) {
+          this.driveVehicle(drive);
+          const contents = this.inJug(vehicle);
+          if (contents) contents.x = vehicle.x;
+        } else if (drive.button) this.blend(vehicle);
+        return;
+      }
       if (drive.moved < TAP_SLOP) {
         if (vehicle.kind === 'sleigh') audio.jingle();
         else audio.honk(vehicle.kind === 'tractor' || vehicle.kind === 'plough');
@@ -1622,10 +1668,19 @@ export class Game {
   private release(stack: Stack): void {
     const speed = Math.hypot(stack.vx, stack.vy);
     if (speed < PLACE_SPEED) {
+      // A parked cart can overlap a tree, animal or another vehicle. The jug
+      // takes the fruit when the drop is on the part in front.
+      if (isSmoothieFruit(stack.items[0].kind)) {
+        const jug = this.blenders.find((m) => m.catches(0, m.x + this.delta(stack.x, m.x), stack.bottom));
+        if (jug) {
+          const contents = this.inJug(jug);
+          if (!contents) return this.rest(stack, { perch: jug, seat: 0 });
+          if (contents.items.every((item) => isSmoothieFruit(item.kind))) return this.glue(contents, stack);
+        }
+      }
       const eater = this.mouthFor(stack);
       if (eater && eater.dist <= stack.items[0].radius + EAT_DIST) return this.feed(eater.item, stack);
-      // On a pine's branches, a free spot and the top of something already hanging there can both
-      // be in reach: it goes to whichever is nearer.
+      // On a pine, choose the nearer of a free branch and the top of a stack.
       const target = this.towerUnder(stack);
       const branch = this.seatUnder(stack);
       if (branch && 'perch' in branch && branch.perch instanceof Pine) {
@@ -1636,7 +1691,7 @@ export class Game {
       if (target) return this.glue(target, stack);
       const beside = this.iceBeside(stack);
       if (beside) return this.buildBeside(stack, beside);
-      const anchor = this.fruitUnder(stack) ?? this.vegUnder(stack) ?? this.seatUnder(stack);
+      const anchor = this.fruitUnder(stack) ?? this.vegUnder(stack) ?? branch;
       if (anchor) return this.rest(stack, anchor);
       const bed = this.beds.find((b) => b.freePlotAt(stack.x, stack.bottom));
       const bottom = stack.items[0];
@@ -1835,10 +1890,7 @@ export class Game {
         const near = perch.catches
           ? perch.catches(seat, perch.seatX(seat) + this.delta(stack.x, perch.seatX(seat)), stack.bottom, stack.height)
           : dx <= perch.seatReach(seat) && dy <= Math.max(24, bottom.height * 0.5);
-        if (near) {
-          perch.seated?.(seat, stack.vx);
-          return { perch, seat };
-        }
+        if (near) return { perch, seat };
       }
     }
     return null;
@@ -1860,6 +1912,7 @@ export class Game {
 
   /** Rest a stack on a fruit hanging on the tree (even a growing one), a bed vegetable or a seat. */
   private rest(stack: Stack, anchor: Anchor): void {
+    if ('perch' in anchor) anchor.perch.seated?.(anchor.seat, stack.vx);
     stack.state = 'anchored';
     stack.anchor = anchor;
     ({ x: stack.x, top: stack.bottom } = anchorPoint(anchor));
@@ -1952,6 +2005,7 @@ export class Game {
   }
 
   private removeStack(stack: Stack): void {
+    this.toasting.delete(stack);
     this.stacks = this.stacks.filter((s) => s !== stack);
     for (const [id, hold] of this.holds) if (hold.stack === stack) this.holds.delete(id);
   }
@@ -1983,6 +2037,18 @@ export class Game {
     stack.bottom = bottom;
   }
 
+  private driveVehicle(drive: VehicleHold): void {
+    if (drive.vehicle.kind === 'smoothie' && drive.moved < TAP_SLOP) return;
+    const { vehicle } = drive;
+    const finger = this.toWorld(drive.cssX, 0);
+    const x = this.wrap(finger.x + drive.dx);
+    const moved = this.delta(x, vehicle.x);
+    vehicle.moveTo(x, moved);
+    if (vehicle.kind === 'plough' && (vehicle.snowball || this.snowballsInUse() < SNOWBALL_CAP)) this.plough(vehicle, moved);
+    // The sleigh's bells ring as it goes.
+    if (vehicle.kind === 'sleigh' && this.travel(vehicle, moved, JINGLE_EVERY)) audio.jingleStep();
+  }
+
   step(): void {
     const dt = STEP;
     this.time += dt;
@@ -1997,16 +2063,7 @@ export class Game {
       if (eater) eater.item.wantsFood = true;
     }
 
-    for (const drive of this.vehicleHolds.values()) {
-      const { vehicle } = drive;
-      const finger = this.toWorld(drive.cssX, 0);
-      const x = this.wrap(finger.x + drive.dx);
-      const moved = this.delta(x, vehicle.x);
-      vehicle.moveTo(x, moved);
-      if (vehicle.kind === 'plough' && (vehicle.snowball || this.snowballsInUse() < SNOWBALL_CAP)) this.plough(vehicle, moved);
-      // The sleigh's bells ring as it goes.
-      if (vehicle.kind === 'sleigh' && this.travel(vehicle, moved, JINGLE_EVERY)) audio.jingleStep();
-    }
+    for (const drive of this.vehicleHolds.values()) this.driveVehicle(drive);
     this.splashWheels();
     for (const hold of this.doorHolds.values()) {
       if (hold.moved < TAP_SLOP) continue;
@@ -2079,6 +2136,7 @@ export class Game {
       ...this.bins,
       ...this.swings,
       ...this.dispensers,
+      ...this.blenders,
       ...this.sunfields,
       ...this.decor,
       ...this.picnics,
@@ -2105,8 +2163,8 @@ export class Game {
 
   /** Is this spot on screen right now (with a margin)? */
   private onScreen(x: number, margin: number): boolean {
-    const d = this.wrap(x - this.camX);
-    return d >= -margin && d <= this.viewW + margin;
+    // A point just left of the view wraps to the far end of the range.
+    return this.wrap(x - this.camX + margin) <= this.viewW + 2 * margin;
   }
 
   /** A boat or duck floating on a puddle paddles slowly from one side to the other and back. */
@@ -2180,6 +2238,7 @@ export class Game {
       grill.baking = 0;
       audio.ding();
     }
+    if (!this.stations.length) return;
     // A marshmallow held over a lit fire toasts as well, like on a stick.
     for (const stack of this.stacks) {
       const fire = stack.state === 'held' && stack.items[0].kind === 'marshmallow'
@@ -2221,7 +2280,7 @@ export class Game {
       nest.warm = 0;
       audio.hatch();
     }
-    const honey = this.countKinds((k) => k === 'honey');
+    const honey = this.hives.length && this.countKinds((k) => k === 'honey');
     for (const hive of this.hives) if (hive.update(dt, honey < HONEY_CAP)) audio.basket();
     // A found Easter egg is hidden again, somewhere out of sight, while not too many are out.
     if (this.eggHunts.length) {
@@ -2232,10 +2291,10 @@ export class Game {
         if (hunt.update(dt, painted < PAINTED_EGG_CAP, (x) => !this.onScreen(x, 200))) painted++;
       }
     }
-    const firewood = this.countKinds((k) => k === 'firewood' || k === 'kindling');
+    const firewood = this.woodpiles.length && this.countKinds((k) => k === 'firewood' || k === 'kindling');
     for (const pile of this.woodpiles) if (pile.offer.update(dt, firewood < FIREWOOD_CAP)) audio.basket();
-    const marshmallows = this.countKinds((k) => k === 'marshmallow' || k === 'toasted');
-    const pumpkins = this.countKinds((k) => k === 'pumpkin' || k === 'jackolantern');
+    const marshmallows = this.boxes.length && this.countKinds((k) => k === 'marshmallow' || k === 'toasted');
+    const pumpkins = this.boxes.length && this.countKinds((k) => k === 'pumpkin' || k === 'jackolantern');
     for (const box of this.boxes) {
       if (box.look === 'marshmallows' && box.offer.update(dt, marshmallows < MARSHMALLOW_CAP)) audio.basket();
       if (box.look === 'eggs' && box.offer.update(dt, this.countOut().eggs < EGG_CAP)) audio.basket();
@@ -2355,6 +2414,7 @@ export class Game {
     const screenW = this.viewW * this.scale;
     const zone = Math.min(EDGE_SCROLL_ZONE, screenW / 6);
     for (const hold of [...this.holds.values(), ...this.cloudHolds.values(), ...this.vehicleHolds.values(), ...this.doorHolds.values()]) {
+      if ('vehicle' in hold && hold.vehicle.kind === 'smoothie' && hold.moved < TAP_SLOP) continue;
       // A cloud at the end of its reach no longer pulls the view along.
       const cloud = 'cloud' in hold ? hold.cloud : null;
       if (hold.cssX < zone && !(cloud && cloud.x <= cloud.minX)) x -= EDGE_SCROLL_SPEED * (1 - hold.cssX / zone) * dt;
@@ -2670,6 +2730,7 @@ export class Game {
       }
     }
     for (const v of this.vehicles) this.lastVehicleX.set(v, v.x);
+    for (const m of this.blenders) this.lastVehicleX.set(m, m.x);
   }
 
   // --- Drawing -----------------------------------------------------------
@@ -2829,6 +2890,7 @@ export class Game {
         at(s.depth, s.x, 250, () => s.draw(ctx)),
       ),
       ...[...this.swings, ...this.windmills].map((s) => at(s.depth, s.x, 250, () => s.draw(ctx))),
+      ...this.blenders.map((m) => at(m.depth, m.x, 110, () => m.draw(ctx, !this.inJug(m)))),
       ...this.grills.map((g) => at(g.depth, g.x, 80, () => g.draw(ctx, t))),
       ...this.stalls.map((st) => at(st.depth, st.x, 200, () => st.draw(ctx, t))),
       ...this.columns.map((c) => at(c.depth, c.x, c.width / 2 + 20, () => c.draw(ctx))),
@@ -2857,7 +2919,7 @@ export class Game {
       ...this.tents.flatMap((tn) => [at(tn.depth, tn.x, 170, () => tn.draw(ctx)), at(tn.frontDepth, tn.x, 170, () => tn.drawFront(ctx))]),
       ...this.chairs.flatMap((c) => [at(c.depth, c.x, 160, () => c.draw(ctx)), at(c.frontDepth, c.x, 160, () => c.drawFront(ctx))]),
       ...this.boomboxes.map((b) => at(b.depth, b.x, 80, () => b.draw(ctx))),
-      ...this.stacks.map((s) => at(this.depthOf(s), s.x, 200, () => this.drawStack(ctx, s))),
+      ...this.stacks.filter((s) => this.onScreen(s.x, 240)).map((s) => at(this.depthOf(s), s.x, 200, () => this.drawStack(ctx, s))),
       ...this.vanishing.map((v) =>
         at(v.depth, v.x, 100, () => {
           if (v.age < 0) return;
@@ -2942,23 +3004,26 @@ export class Game {
       for (const shift of shifts) {
         screen.save();
         screen.translate(shift, 0);
-        for (const flies of this.fireflies) flies.draw(screen, this.sky.night);
-        for (const owl of this.owls) owl.drawGlow(screen, this.sky.night);
-        for (const picnic of this.picnics) picnic.drawGlow(screen, this.sky.night);
-        for (const house of this.houses) house.drawGlow(screen, this.sky.night);
-        for (const puddle of this.puddles) puddle.drawMoon(screen, this.time, this.sky.night);
-        for (const stall of this.stalls) stall.drawGlow(screen, this.sky.night);
-        for (const lamp of this.lamps) lamp.drawGlow(screen, this.sky.night);
-        for (const pine of this.pines) if (pine.garland) pine.drawGlow(screen, this.sky.night);
-        for (const lights of this.lightStrings) lights.drawGlow(screen, this.sky.night);
+        // Keep the soft edges of glows visible before their light source comes into view.
+        const near = (x: number, reach: number) => x + shift + reach >= left && x + shift - reach <= right;
+        for (const flies of this.fireflies) if (near(flies.x, flies.width / 2 + 520)) flies.draw(screen, this.sky.night);
+        for (const owl of this.owls) if (near(owl.x, 100)) owl.drawGlow(screen, this.sky.night);
+        for (const picnic of this.picnics) if (near(picnic.x, picnic.width / 2 + 150)) picnic.drawGlow(screen, this.sky.night);
+        for (const house of this.houses) if (near(house.x, 400)) house.drawGlow(screen, this.sky.night);
+        for (const puddle of this.puddles) if (near(puddle.x, puddle.width / 2 + 50)) puddle.drawMoon(screen, this.time, this.sky.night);
+        for (const stall of this.stalls) if (near(stall.x, stall.half + 100)) stall.drawGlow(screen, this.sky.night);
+        for (const lamp of this.lamps) if (near(lamp.x, 240)) lamp.drawGlow(screen, this.sky.night);
+        for (const pine of this.pines) if (pine.garland && near(pine.x, 300)) pine.drawGlow(screen, this.sky.night);
+        for (const lights of this.lightStrings) if (near(lights.x, lights.width / 2 + 120)) lights.drawGlow(screen, this.sky.night);
         for (const c of this.columns) {
+          if (!near(c.x, c.width / 2 + 120)) continue;
           const lit = c.colors.map((_, i) =>
             this.stacks.some((st) => st.anchor && 'perch' in st.anchor && st.anchor.perch === c && st.anchor.seat === i && st.items[0].lit),
           );
           c.drawGlow(screen, this.sky.night, lit);
         }
         this.drawCandleGlows(screen);
-        for (const st of this.stations) if (st instanceof Campfire) st.drawGlow(screen, this.sky.night);
+        for (const st of this.stations) if (st instanceof Campfire && near(st.x, 240)) st.drawGlow(screen, this.sky.night);
         screen.restore();
       }
     }
@@ -2968,7 +3033,7 @@ export class Game {
   private drawCandleGlows(ctx: CanvasRenderingContext2D): void {
     const night = this.sky.night;
     for (const stack of this.stacks) {
-      if (this.hidden(stack)) continue;
+      if (!stack.items.some((i) => i.lit && isLight(i.kind)) || this.hidden(stack)) continue;
       const shown = stack.shown();
       shown.forEach((s, i) => {
         if (!isLight(s.item.kind) || !s.item.lit) return;

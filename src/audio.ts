@@ -525,6 +525,12 @@ export function sizzle(): void {
   noise(0.5, 3500, 0.05);
 }
 
+/** Two quiet drops when the button is pressed. */
+export function smoothie(): void {
+  tone(300, 410, 0.12, 0.1);
+  tone(400, 540, 0.14, 0.08, 0.12);
+}
+
 /** Baked into a pie. */
 export function ding(): void {
   tone(1320, 1320, 0.3, 0.12);

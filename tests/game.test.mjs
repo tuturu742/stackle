@@ -269,3 +269,155 @@ test('winter reserves the last snowball and decoration across competing sources'
   });
   assert.deepEqual(result, [1, true, true, 12]);
 });
+
+test('Summer lets a pear wait, blend on tap, then feed the hen', async (t) => {
+  const page = await open(t);
+  const result = await page.evaluate(() => {
+    enterLevel('summer');
+    const m = game.blenders[0];
+    const tree = game.trees.find((tree) => tree.fruit === 'pear');
+    const slot = tree.slots[3];
+    game.setCamera(tree.x - 180);
+    const x = (world) => (world - game.camX) * game.scale;
+    const y = (world) => (world - game.camY) * game.scale;
+    function drag(fromX, fromY, toX, toY) {
+      game.pointerDown(1, x(fromX), y(fromY));
+      game.pointerMove(1, x(toX), y(toY));
+      for (let i = 0; i < 20; i++) game.step();
+      game.pointerUp(1);
+    }
+    const tap = (offset = 47) => {
+      game.pointerDown(1, x(m.x), y(m.seatTop() + offset));
+      game.pointerUp(1);
+    };
+    tap();
+    const empty = !game.inJug(m);
+    drag(slot.x, slot.y, m.x, m.seatTop() - 70);
+    for (let i = 0; i < 600; i++) game.step();
+    const waiting = game.inJug(m).items[0].kind;
+    tap(24); // The top of the button overlaps the fruit's grab margin.
+    const cup = game.inJug(m);
+    const blended = cup.items[0].kind;
+    tap();
+    const drink = cup.items[0];
+    const hen = game.stacks.find((s) => s.anchor?.perch === game.coops[0]);
+    const mouth = hen.shown()[0];
+    drag(m.x, cup.shown()[0].y, mouth.x, mouth.y + mouth.item.mouthY);
+    return [empty, waiting, blended, drink.kind, drink.disposable, game.stacks.includes(cup), mouth.item.chew > 0];
+  });
+  assert.deepEqual(result, [true, 'pear', 'pearShake', 'pearShake', true, false, true]);
+});
+
+test('smoothies keep the same colour in either order and preserve the rest of the tower', async (t) => {
+  const page = await open(t);
+  const result = await page.evaluate(() => {
+    enterLevel('summer');
+    const m = game.blenders[0];
+    function put(kinds) {
+      const stack = game.standOnGround(kinds, m.x, m.seatTop() - 80);
+      stack.state = 'held';
+      game.release(stack);
+    }
+    const blend = () => game.blend(game.blenders[0]);
+    put(['plum']);
+    put(['apple']);
+    blend();
+    const first = game.inJug(m).items[0].kind;
+    game.removeStack(game.inJug(m));
+    put(['apple', 'plum', 'bunny', 'pear']);
+    const waiting = game.snapshot();
+    leaveLevel();
+    enterLevel('summer');
+    game.restore(waiting);
+    blend();
+    const saved = game.snapshot();
+    leaveLevel();
+    enterLevel('summer');
+    game.restore(saved);
+    const items = game.inJug(game.blenders[0]).items.map((item) => item.kind);
+    return [first, items];
+  });
+  assert.deepEqual(result, ['applePlumShake', ['applePlumShake', 'bunny', 'pear']]);
+});
+
+test('the previous farm layout retains its seat indices and growth', async (t) => {
+  const page = await open(t);
+  const result = await page.evaluate(() => {
+    enterLevel('summer');
+    const saved = game.snapshot();
+    const old = JSON.parse(saved.layout);
+    old.objects = old.objects.filter((o) => o.type !== 'smoothie');
+    old.objects.find((o) => o.type === 'flowers' && o.seed === 3).x = 4600;
+    saved.layout = JSON.stringify(old);
+    saved.trees[0][0] = 0.3;
+    game.restore(saved);
+    return [game.trees[0].slots[0].growth, !!game.stacks.find((s) => s.anchor?.perch === game.coops[0])];
+  });
+  assert.deepEqual(result, [0.3, true]);
+});
+
+test('the left edge of the view counts as visible across the world seam', async (t) => {
+  const page = await open(t);
+  const visible = await page.evaluate(() => {
+    enterLevel('spring');
+    game.setCamera(0);
+    return [game.onScreen(game.width - 30, 50), game.onScreen(game.width - 60, 50)];
+  });
+  assert.deepEqual(visible, [true, false]);
+});
+
+test('rolling the smoothie cart carries fruit and cups without blending on a drag', async (t) => {
+  const page = await open(t);
+  const result = await page.evaluate(() => {
+    enterLevel('summer');
+    const m = game.blenders[0];
+    const start = m.x;
+    game.setCamera(start - 400);
+    const x = () => (m.x - game.camX) * game.scale;
+    const button = (m.seatTop() + 47 - game.camY) * game.scale;
+    const stack = game.standOnGround(['apple', 'pear'], start, m.seatTop());
+    stack.state = 'held';
+    game.release(stack);
+    game.pointerDown(1, x(), button);
+    game.pointerDown(2, x(), button);
+    game.pointerUp(2);
+    game.pointerMove(1, x() + 120 * game.scale, button);
+    game.step();
+    const carried = stack.x === m.x && m.x === start + 120;
+    game.pointerUp(1);
+    const fruit = stack.items.map((i) => i.kind);
+    game.pointerDown(3, x(), button);
+    game.pointerUp(3);
+    const wheel = (m.depth - 24 - game.camY) * game.scale;
+    const wheelX = x() + 52 * game.scale;
+    game.pointerDown(4, wheelX, wheel);
+    game.pointerUp(4, wheelX - 200 * game.scale, wheel);
+    const saved = game.snapshot();
+    leaveLevel();
+    enterLevel('summer');
+    game.restore(saved);
+    const cart = game.blenders[0];
+    const cup = game.inJug(cart);
+    return [carried, fruit, cart.x - start, cup.x === cart.x, cup.items[0].kind];
+  });
+  assert.deepEqual(result, [true, ['apple', 'pear'], -80, true, 'applePearShake']);
+});
+
+test('the cart handle scrolls past the farm seam and stops on release', async (t) => {
+  const page = await open(t);
+  const result = await page.evaluate(() => {
+    enterLevel('summer');
+    const m = game.blenders[0];
+    game.setCamera(game.width - 900);
+    m.moveTo(game.width - 500, 0);
+    const y = (m.seatTop() - 80 - game.camY) * game.scale;
+    game.pointerDown(1, 490 * game.scale, y);
+    game.pointerMove(1, 1020, y);
+    for (let i = 0; i < 100; i++) game.step();
+    game.pointerUp(1);
+    const x = m.x;
+    for (let i = 0; i < 30; i++) game.step();
+    return [x > 0 && x < 2000, m.x === x, game.vehicleHolds.size];
+  });
+  assert.deepEqual(result, [true, true, 0]);
+});

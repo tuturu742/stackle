@@ -9,6 +9,7 @@
 // eggs hidden round the park for an egg hunt, and firewood and the kindling chopped from it (they come back).
 // Toys are kept forever: the model ship, instruments, the spinning top and the kite.
 
+import { drawSmoothie, type SmoothieKind } from './smoothie';
 import { TOP, drawTop, newTop } from './top';
 import { drawVeg } from './veg';
 
@@ -26,6 +27,7 @@ export type GoodFoodKind =
   | 'popcorn'
   | 'flour'
   | 'tortilla'
+  | SmoothieKind
   | TreatKind
   | SweetKind
   | FastFoodKind
@@ -90,8 +92,17 @@ interface GoodLook {
 const FIREWOOD_SCALE = 1.7;
 const KINDLING_SCALE = 1.5;
 
+const cup = { radius: 31, height: 72, food: true };
+
 export const GOODS: Record<GoodKind, GoodLook> = {
   hay: { radius: 34, height: 36, food: true },
+  appleShake: cup,
+  pearShake: cup,
+  plumShake: cup,
+  applePearShake: cup,
+  applePlumShake: cup,
+  pearPlumShake: cup,
+  orchardShake: cup,
   pie: { radius: 36, height: 26, food: true },
   egg: { radius: 16, height: 40, food: true },
   popcorn: { radius: 28, height: 44, food: true },
@@ -850,6 +861,13 @@ const DRAW: Record<GoodKind, (ctx: CanvasRenderingContext2D) => void> = {
       ctx.rect(12, -18, 4, 36);
     });
   },
+  appleShake: (ctx) => drawSmoothie(ctx, 'appleShake'),
+  pearShake: (ctx) => drawSmoothie(ctx, 'pearShake'),
+  plumShake: (ctx) => drawSmoothie(ctx, 'plumShake'),
+  applePearShake: (ctx) => drawSmoothie(ctx, 'applePearShake'),
+  applePlumShake: (ctx) => drawSmoothie(ctx, 'applePlumShake'),
+  pearPlumShake: (ctx) => drawSmoothie(ctx, 'pearPlumShake'),
+  orchardShake: (ctx) => drawSmoothie(ctx, 'orchardShake'),
   pie(ctx) {
     fill(ctx, '#d99a55', () => ctx.ellipse(0, 4, 36, 9, 0, 0, Math.PI * 2));
     fill(ctx, '#e8b56a', () => ctx.roundRect(-34, -8, 68, 14, [10, 10, 4, 4]));

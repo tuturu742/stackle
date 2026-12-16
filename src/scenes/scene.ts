@@ -50,6 +50,7 @@ export type ObjectDef =
   /** A string of paper lanterns between two poles, `high` above the ground; each lantern switches on a tap. */
   | { type: 'lanterns'; x: number; width: number; high?: number }
   | { type: 'basket'; x: number }
+  | { type: 'smoothie'; x: number }
   | { type: 'grill'; x: number }
   /** Plays a song per tap, then quiet: the winter radio plays carols, spring has a music box, autumn a gramophone. */
   | { type: 'boombox'; x: number; style?: BoomboxStyle }
@@ -138,4 +139,6 @@ export interface SceneDef {
   /** Colours and backdrop; summer if not given. */
   theme?: ThemeName;
   objects: ObjectDef[];
+  /** A compatible earlier layout with the same indices for all saved objects. */
+  previousLayout?(): string;
 }

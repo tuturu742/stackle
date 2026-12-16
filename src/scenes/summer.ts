@@ -9,6 +9,12 @@ import type { SceneDef } from './scene';
 export const summer: SceneDef = {
   width: 13 * 1024,
   start: 1024,
+  // The new seat comes last, so existing summer saves still fit.
+  previousLayout() {
+    const objects = this.objects.filter((o) => o.type !== 'smoothie').map((o) =>
+      o.type === 'flowers' && o.seed === 3 ? { ...o, x: 4600 } : o);
+    return JSON.stringify({ ...this, objects });
+  },
   objects: [
     // Screen 0: the cornfield with its scarecrow, where the farm loops round to the sunflowers.
     { type: 'cornfield', x: 500, width: 800, clearing: 520 },
@@ -43,10 +49,11 @@ export const summer: SceneDef = {
     { type: 'stable', x: 3894 },
     { type: 'animal', x: 3894, animal: 'horse', depth: GROUND_Y + 30, hat: 'cap' },
 
-    // Screen 4: the pear tree with an owl asleep in it, and the hen house, with a hen sitting in it.
+    // Screen 4: the pear tree with an owl asleep in it, a smoothie machine and the hen house.
     { type: 'tree', x: 4354, fruit: 'pear' },
     { type: 'owl', x: 4394, height: 378 },
-    { type: 'flowers', x: 4600, seed: 3 },
+    { type: 'flowers', x: 4465, seed: 3 },
+    { type: 'smoothie', x: 4610 },
     { type: 'coop', x: 4850 },
     { type: 'animal', x: 4850, animal: 'hen', depth: GROUND_Y + 40, home: 'coop' },
     { type: 'bird', x: 5030, color: '#7fb3d5' },
